@@ -15,6 +15,7 @@ from app.models.master_data import (
     KategoriMenu, Menu, MenuResep, Bahan, KategoriPengeluaran, hitung_batas_minimum_kecil,
 )
 from app.models.pengeluaran import Pengeluaran
+from app.models.pengeluaran_internal import PengeluaranInternal
 from app.models.karyawan import Karyawan
 from app.models.stok import BarangMasuk, BarangMasukDetail, BarangKeluar, StokOpname, StokGudang, StokTitik
 from app.models.absensi import Absensi, IzinTelat, IzinTidakMasuk
@@ -95,11 +96,12 @@ async def _hitung_profit_rentang(
     start_dt = datetime.combine(start_date, datetime.min.time())
     end_dt = datetime.combine(end_date, datetime.max.time())
 
-    # 1. Total Penjualan & Jumlah Transaksi (status='selesai')
+    # 1. Total Penjualan, Diskon & Jumlah Transaksi (status='selesai')
     trx_res = await db.execute(
         select(
             func.count(Transaksi.id),
-            func.sum(Transaksi.total_harga)
+            func.sum(Transaksi.total_harga),
+            func.sum(Transaksi.diskon),
         ).where(
             and_(
                 Transaksi.waktu_transaksi >= start_dt,
@@ -111,6 +113,35 @@ async def _hitung_profit_rentang(
     row = trx_res.one()
     jumlah_transaksi = int(row[0] or 0)
     total_penjualan = row[1] or Decimal("0")
+    total_diskon = row[2] or Decimal("0")
+
+    # 1b. Jumlah Item Terjual (Minuman Bar vs Makanan Kitchen)
+    area_qty_res = await db.execute(
+        select(
+            KategoriMenu.area_produksi,
+            func.sum(TransaksiDetail.qty),
+        )
+        .join(Menu, TransaksiDetail.menu_id == Menu.id)
+        .join(KategoriMenu, Menu.kategori_id == KategoriMenu.id)
+        .join(Transaksi, TransaksiDetail.transaksi_id == Transaksi.id)
+        .where(
+            and_(
+                Transaksi.waktu_transaksi >= start_dt,
+                Transaksi.waktu_transaksi <= end_dt,
+                Transaksi.status == "selesai",
+            )
+        )
+        .group_by(KategoriMenu.area_produksi)
+    )
+    total_minuman_terjual = 0
+    total_makanan_terjual = 0
+    for area_key, qty_sum in area_qty_res.all():
+        q_int = int(qty_sum or 0)
+        if area_key == "bar":
+            total_minuman_terjual += q_int
+        elif area_key == "kitchen":
+            total_makanan_terjual += q_int
+    total_item_terjual = total_minuman_terjual + total_makanan_terjual
 
     # 2. HPP Snapshot: sum(hpp_satuan * qty) for completed transactions
     hpp_res = await db.execute(
@@ -199,10 +230,21 @@ async def _hitung_profit_rentang(
     )
     pengeluaran_mendadak = mendadak_res.scalar() or Decimal("0")
 
-    # 6. Laba Kotor, Operasional, Net Profit & Arus Kas
+    # 5b. Pengeluaran Internal (konsumsi bar/barista/kitchen/owner/keluarga + menu custom)
+    internal_res = await db.execute(
+        select(func.sum(PengeluaranInternal.total_biaya)).where(
+            and_(
+                PengeluaranInternal.tanggal >= start_date,
+                PengeluaranInternal.tanggal <= end_date,
+            )
+        )
+    )
+    pengeluaran_internal = internal_res.scalar() or Decimal("0")
+
+    # 6. Laba Kotor, Operasional, Pengeluaran Internal, Net Profit & Arus Kas
     laba_kotor = total_penjualan - total_hpp
     total_operasional = pengeluaran_bulanan_pro_rata + pengeluaran_mendadak
-    net_profit = laba_kotor - total_operasional
+    net_profit = laba_kotor - total_operasional - pengeluaran_internal
     gross_margin_persen = (
         round((laba_kotor / total_penjualan) * Decimal("100"), 2)
         if total_penjualan > 0
@@ -239,6 +281,18 @@ async def _hitung_profit_rentang(
     )
     total_qris = qris_res.scalar() or Decimal("0")
 
+    debit_res = await db.execute(
+        select(func.sum(Transaksi.total_harga)).where(
+            and_(
+                Transaksi.waktu_transaksi >= start_dt,
+                Transaksi.waktu_transaksi <= end_dt,
+                Transaksi.status == "selesai",
+                Transaksi.metode_bayar == "debit",
+            )
+        )
+    )
+    total_debit = debit_res.scalar() or Decimal("0")
+
     cancel_res = await db.execute(
         select(func.count(Transaksi.id)).where(
             and_(
@@ -271,6 +325,26 @@ async def _hitung_profit_rentang(
         )
     )
     jumlah_barang_keluar = int(bk_res.scalar() or 0)
+
+    bk_ext_res = await db.execute(
+        select(
+            func.count(BarangKeluar.id),
+            func.sum(BarangKeluar.nilai_keluar),
+        ).where(
+            and_(
+                BarangKeluar.waktu >= start_dt,
+                BarangKeluar.waktu <= end_dt,
+                BarangKeluar.titik_tujuan == "eksternal",
+            )
+        )
+    )
+    bk_ext_row = bk_ext_res.one()
+    jumlah_barang_keluar_eksternal = int(bk_ext_row[0] or 0)
+    total_barang_keluar_eksternal = bk_ext_row[1] or Decimal("0")
+    total_belanja_barang_masuk_bersih = max(
+        Decimal("0"),
+        total_belanja_barang_masuk - total_barang_keluar_eksternal,
+    )
 
     op_res = await db.execute(
         select(func.count(StokOpname.id)).where(
@@ -307,7 +381,8 @@ async def _hitung_profit_rentang(
         if batas_min_kecil > 0 and (tot_gudang + tot_titik) <= batas_min_kecil:
             jumlah_stok_menipis += 1
 
-    total_pengeluaran_kas = total_operasional + total_belanja_barang_masuk
+    # Barang keluar ke eksternal dikeluarkan dari pengeluaran uang cafe ini agar tidak merusak arus kas/BOM/laba
+    total_pengeluaran_kas = total_operasional + total_belanja_barang_masuk_bersih
     arus_kas_bersih = total_penjualan - total_pengeluaran_kas
     nilai_aset_stok_saat_ini = nilai_aset_stok_gudang + nilai_aset_stok_titik
 
@@ -349,26 +424,35 @@ async def _hitung_profit_rentang(
     return {
         "jumlah_transaksi": jumlah_transaksi,
         "jumlah_transaksi_dibatalkan": jumlah_transaksi_dibatalkan,
+        "total_item_terjual": total_item_terjual,
+        "total_minuman_terjual": total_minuman_terjual,
+        "total_makanan_terjual": total_makanan_terjual,
+        "total_diskon": round(total_diskon, 2),
         "total_cash": round(total_cash, 2),
         "total_qris": round(total_qris, 2),
+        "total_debit": round(total_debit, 2),
         "total_penjualan": round(total_penjualan, 2),
         "total_hpp_teoritis": round(total_hpp, 2),
         "laba_kotor": round(laba_kotor, 2),
         "gross_margin_persen": gross_margin_persen,
         "pengeluaran_bulanan_pro_rata": round(pengeluaran_bulanan_pro_rata, 2),
         "pengeluaran_mendadak": round(pengeluaran_mendadak, 2),
+        "pengeluaran_internal": round(pengeluaran_internal, 2),
         "total_operasional": round(total_operasional, 2),
         "net_profit": round(net_profit, 2),
         "net_margin_persen": net_margin_persen,
         "menu_tanpa_resep": menu_tanpa_resep,
         "jumlah_barang_masuk": jumlah_barang_masuk,
         "total_belanja_barang_masuk": round(total_belanja_barang_masuk, 2),
+        "total_barang_keluar_eksternal": round(total_barang_keluar_eksternal, 2),
+        "total_belanja_barang_masuk_bersih": round(total_belanja_barang_masuk_bersih, 2),
         "total_pengeluaran_kas": round(total_pengeluaran_kas, 2),
         "arus_kas_bersih": round(arus_kas_bersih, 2),
         "nilai_aset_stok_gudang": round(nilai_aset_stok_gudang, 2),
         "nilai_aset_stok_titik": round(nilai_aset_stok_titik, 2),
         "nilai_aset_stok_saat_ini": round(nilai_aset_stok_saat_ini, 2),
         "jumlah_barang_keluar": jumlah_barang_keluar,
+        "jumlah_barang_keluar_eksternal": jumlah_barang_keluar_eksternal,
         "jumlah_sesi_opname": jumlah_sesi_opname,
         "jumlah_stok_menipis": jumlah_stok_menipis,
         "total_hadir": total_hadir,
@@ -391,6 +475,7 @@ async def get_daily_profit_report(
            - HPP Snapshot (sum(hpp_satuan * qty) dari transaksi 'selesai' hari itu)
            - Sum(Pengeluaran Bulanan / jumlah_hari_di_bulan_itu)
            - Sum(Pengeluaran Mendadak pada tanggal_itu)
+           - Sum(Pengeluaran Internal pada tanggal_itu)
     """
     if not tanggal:
         tanggal = now_local().date()
@@ -399,14 +484,21 @@ async def get_daily_profit_report(
     return DailyProfitReportOut(
         tanggal=tanggal.isoformat(),
         jumlah_transaksi=res["jumlah_transaksi"],
+        total_item_terjual=res["total_item_terjual"],
+        total_minuman_terjual=res["total_minuman_terjual"],
+        total_makanan_terjual=res["total_makanan_terjual"],
+        total_diskon=res["total_diskon"],
         total_penjualan=res["total_penjualan"],
         total_hpp_teoritis=res["total_hpp_teoritis"],
         laba_kotor=res["laba_kotor"],
         pengeluaran_bulanan_pro_rata=res["pengeluaran_bulanan_pro_rata"],
         pengeluaran_mendadak=res["pengeluaran_mendadak"],
+        pengeluaran_internal=res["pengeluaran_internal"],
         total_operasional=res["total_operasional"],
         net_profit_harian=res["net_profit"],
         total_belanja_barang_masuk=res["total_belanja_barang_masuk"],
+        total_barang_keluar_eksternal=res["total_barang_keluar_eksternal"],
+        total_belanja_barang_masuk_bersih=res["total_belanja_barang_masuk_bersih"],
         total_pengeluaran_kas=res["total_pengeluaran_kas"],
         arus_kas_bersih=res["arus_kas_bersih"],
         nilai_aset_stok_saat_ini=res["nilai_aset_stok_saat_ini"],
@@ -448,19 +540,27 @@ async def get_period_profit_report(
         periode_selesai=end_date,
         jumlah_transaksi=res["jumlah_transaksi"],
         jumlah_transaksi_dibatalkan=res["jumlah_transaksi_dibatalkan"],
+        total_item_terjual=res["total_item_terjual"],
+        total_minuman_terjual=res["total_minuman_terjual"],
+        total_makanan_terjual=res["total_makanan_terjual"],
+        total_diskon=res["total_diskon"],
         total_cash=res["total_cash"],
         total_qris=res["total_qris"],
+        total_debit=res["total_debit"],
         total_penjualan=res["total_penjualan"],
         total_hpp_teoritis=res["total_hpp_teoritis"],
         laba_kotor=res["laba_kotor"],
         gross_margin_persen=res["gross_margin_persen"],
         pengeluaran_bulanan_pro_rata=res["pengeluaran_bulanan_pro_rata"],
         pengeluaran_mendadak=res["pengeluaran_mendadak"],
+        pengeluaran_internal=res["pengeluaran_internal"],
         total_operasional=res["total_operasional"],
         net_profit=res["net_profit"],
         net_margin_persen=res["net_margin_persen"],
         menu_tanpa_resep=res["menu_tanpa_resep"],
         total_belanja_barang_masuk=res["total_belanja_barang_masuk"],
+        total_barang_keluar_eksternal=res["total_barang_keluar_eksternal"],
+        total_belanja_barang_masuk_bersih=res["total_belanja_barang_masuk_bersih"],
         total_pengeluaran_kas=res["total_pengeluaran_kas"],
         arus_kas_bersih=res["arus_kas_bersih"],
         nilai_aset_stok_gudang=res["nilai_aset_stok_gudang"],
@@ -468,6 +568,7 @@ async def get_period_profit_report(
         nilai_aset_stok_saat_ini=res["nilai_aset_stok_saat_ini"],
         jumlah_barang_masuk=res["jumlah_barang_masuk"],
         jumlah_barang_keluar=res["jumlah_barang_keluar"],
+        jumlah_barang_keluar_eksternal=res["jumlah_barang_keluar_eksternal"],
         jumlah_sesi_opname=res["jumlah_sesi_opname"],
         jumlah_stok_menipis=res["jumlah_stok_menipis"],
         total_shift_terjadwal=beh["total_shift_terjadwal"],
@@ -509,7 +610,10 @@ async def get_dashboard_overview(
     total_penjualan = kpi["total_penjualan"]
     net_profit = kpi["net_profit"]
     total_pengeluaran = round(
-        kpi["pengeluaran_bulanan_pro_rata"] + kpi["pengeluaran_mendadak"], 2
+        kpi["pengeluaran_bulanan_pro_rata"]
+        + kpi["pengeluaran_mendadak"]
+        + kpi["pengeluaran_internal"],
+        2,
     )
     jml_trx = kpi["jumlah_transaksi"]
     rata_trx = (
@@ -567,18 +671,26 @@ async def get_dashboard_overview(
         laba_kotor=kpi["laba_kotor"],
         pengeluaran_bulanan_pro_rata=kpi["pengeluaran_bulanan_pro_rata"],
         pengeluaran_mendadak=kpi["pengeluaran_mendadak"],
+        pengeluaran_internal=kpi["pengeluaran_internal"],
         total_pengeluaran=total_pengeluaran,
         net_profit=net_profit,
         margin_profit_persen=margin_pct,
         total_belanja_barang_masuk=kpi["total_belanja_barang_masuk"],
+        total_barang_keluar_eksternal=kpi["total_barang_keluar_eksternal"],
+        total_belanja_barang_masuk_bersih=kpi["total_belanja_barang_masuk_bersih"],
         total_pengeluaran_kas=kpi["total_pengeluaran_kas"],
         arus_kas_bersih=kpi["arus_kas_bersih"],
         nilai_aset_stok_saat_ini=kpi["nilai_aset_stok_saat_ini"],
         jumlah_transaksi=jml_trx,
         jumlah_transaksi_dibatalkan=kpi["jumlah_transaksi_dibatalkan"],
+        total_item_terjual=kpi["total_item_terjual"],
+        total_minuman_terjual=kpi["total_minuman_terjual"],
+        total_makanan_terjual=kpi["total_makanan_terjual"],
+        total_diskon=kpi["total_diskon"],
         rata_rata_transaksi=rata_trx,
         total_cash=kpi["total_cash"],
         total_qris=kpi["total_qris"],
+        total_debit=kpi["total_debit"],
         perubahan_penjualan_persen=perubahan_pct,
         grafik_penjualan=chart_points,
         ringkasan_disiplin_total_hadir=behavior_data["total_hadir"],
@@ -592,6 +704,8 @@ async def get_dashboard_overview(
 
 MENDADAK_BREAKDOWN_ID = "mendadak-insidental"
 MENDADAK_BREAKDOWN_NAMA = "Pengeluaran Mendadak (Insidental)"
+INTERNAL_BREAKDOWN_ID = "pengeluaran-internal"
+INTERNAL_BREAKDOWN_NAMA = "Pengeluaran Internal (Konsumsi Tim/Owner)"
 
 
 @router.get("/pengeluaran/breakdown", response_model=PengeluaranBreakdownOut)
@@ -675,6 +789,20 @@ async def get_pengeluaran_breakdown(
         else:
             current = date(y, m + 1, 1)
 
+    # 4b. Pengeluaran Internal pada rentang tanggal
+    pi_sum_res = await db.execute(
+        select(func.sum(PengeluaranInternal.total_biaya)).where(
+            and_(
+                PengeluaranInternal.tanggal >= start_date,
+                PengeluaranInternal.tanggal <= end_date,
+            )
+        )
+    )
+    total_pengeluaran_internal = round(pi_sum_res.scalar() or Decimal("0"), 2)
+    if total_pengeluaran_internal > 0:
+        cat_name_map[INTERNAL_BREAKDOWN_ID] = INTERNAL_BREAKDOWN_NAMA
+        cat_totals[INTERNAL_BREAKDOWN_ID] = total_pengeluaran_internal
+
     # 5. Format breakdown list
     rounded_map = {cat_id: round(tot, 2) for cat_id, tot in cat_totals.items()}
     total_all = sum(rounded_map.values(), Decimal('0'))
@@ -696,7 +824,7 @@ async def get_pengeluaran_breakdown(
     breakdown_items.sort(key=lambda x: x.total_nominal, reverse=True)
     non_zero_items.sort(key=lambda x: x.total_nominal, reverse=True)
 
-    # 6. Belanja Stok Bahan Gudang pada rentang tanggal yang sama
+    # 6. Belanja Stok Bahan Gudang pada rentang tanggal yang sama (dikurangi barang keluar eksternal)
     start_dt = datetime.combine(start_date, datetime.min.time())
     end_dt = datetime.combine(end_date, datetime.max.time())
     bm_sum_res = await db.execute(
@@ -704,7 +832,20 @@ async def get_pengeluaran_breakdown(
         .join(BarangMasuk, BarangMasukDetail.barang_masuk_id == BarangMasuk.id)
         .where(and_(BarangMasuk.waktu >= start_dt, BarangMasuk.waktu <= end_dt))
     )
-    total_belanja_bahan = round(bm_sum_res.scalar() or Decimal('0'), 2)
+    total_belanja_bahan_bruto = round(bm_sum_res.scalar() or Decimal('0'), 2)
+    bk_ext_sum_res = await db.execute(
+        select(func.sum(BarangKeluar.nilai_keluar)).where(
+            and_(
+                BarangKeluar.waktu >= start_dt,
+                BarangKeluar.waktu <= end_dt,
+                BarangKeluar.titik_tujuan == "eksternal",
+            )
+        )
+    )
+    total_barang_keluar_eksternal = round(bk_ext_sum_res.scalar() or Decimal('0'), 2)
+    total_belanja_bahan = round(
+        max(Decimal('0'), total_belanja_bahan_bruto - total_barang_keluar_eksternal), 2
+    )
     total_semua_pengeluaran = round(total_all + total_belanja_bahan, 2)
 
     combined_items = [
@@ -740,6 +881,9 @@ async def get_pengeluaran_breakdown(
         periode_mulai=start_date,
         periode_selesai=end_date,
         total_pengeluaran=round(total_all, 2),
+        total_pengeluaran_internal=total_pengeluaran_internal,
+        total_belanja_bahan_bruto=total_belanja_bahan_bruto,
+        total_barang_keluar_eksternal=total_barang_keluar_eksternal,
         total_belanja_bahan=total_belanja_bahan,
         total_semua_pengeluaran=total_semua_pengeluaran,
         breakdown=breakdown_items,

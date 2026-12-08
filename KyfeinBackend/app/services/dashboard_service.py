@@ -11,6 +11,7 @@ from app.models.absensi import Absensi, IzinTelat, IzinTidakMasuk
 from app.models.jadwal import JadwalShift, TukarShift
 from app.models.karyawan import Karyawan
 from app.models.pengeluaran import Pengeluaran
+from app.models.pengeluaran_internal import PengeluaranInternal
 from app.models.transaksi import Transaksi, TransaksiDetail
 from app.schemas.reporting import (
     AbsensiKaryawanLogItem,
@@ -157,6 +158,22 @@ async def build_sales_chart(
         row[0]: Decimal(str(row[1] or 0)) for row in mendadak_rows if row[0] is not None
     }
 
+    internal_rows = (
+        await db.execute(
+            select(PengeluaranInternal.tanggal, func.sum(PengeluaranInternal.total_biaya))
+            .where(
+                and_(
+                    PengeluaranInternal.tanggal >= chart_start,
+                    PengeluaranInternal.tanggal <= chart_end,
+                )
+            )
+            .group_by(PengeluaranInternal.tanggal)
+        )
+    ).all()
+    internal_by_date: Dict[date, Decimal] = {
+        row[0]: Decimal(str(row[1] or 0)) for row in internal_rows if row[0] is not None
+    }
+
     bulanan_rates = await _fetch_bulanan_rates(db, chart_start, chart_end)
     points: List[SalesChartPoint] = []
 
@@ -211,7 +228,8 @@ async def build_sales_chart(
             hpp = round(Decimal(str(b["hpp"])), 2)
             daily_bulanan = bulanan_rates.get((cur.year, cur.month), (Decimal("0"), Decimal("0")))[1]
             daily_mendadak = mendadak_by_date.get(cur, Decimal("0"))
-            exp = round(daily_bulanan + daily_mendadak, 2)
+            daily_internal = internal_by_date.get(cur, Decimal("0"))
+            exp = round(daily_bulanan + daily_mendadak + daily_internal, 2)
             net = round(sales - hpp - exp, 2)
             points.append(
                 SalesChartPoint(
@@ -254,7 +272,11 @@ async def build_sales_chart(
                 (amt for dt, amt in mendadak_by_date.items() if o_start <= dt <= o_end),
                 Decimal("0"),
             )
-            exp = round(daily_rate * active_days + mendadak_sum, 2)
+            internal_sum = sum(
+                (amt for dt, amt in internal_by_date.items() if o_start <= dt <= o_end),
+                Decimal("0"),
+            )
+            exp = round(daily_rate * active_days + mendadak_sum + internal_sum, 2)
             b = month_agg[(y, m)]
             sales = round(Decimal(str(b["sales"])), 2)
             hpp = round(Decimal(str(b["hpp"])), 2)

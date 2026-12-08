@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../../../core/services/thermal_print_service.dart';
 import '../../../../core/widgets/on_duty_guard.dart';
 import '../../../../core/widgets/page_refresh_scope.dart';
 import '../../providers/pos_provider.dart';
+import '../widgets/bill_checker_preview_dialog.dart';
+import 'qr_meja_screen.dart';
 import '../../../dashboard/providers/dashboard_provider.dart' show DashboardProvider;
 import '../../../stok/presentation/widgets/opname_launcher.dart';
 
@@ -299,6 +302,146 @@ class _MenuPanel extends StatelessWidget {
           ),
         ),
         
+        // Incoming QR Table Orders Strip (Pesanan Meja dari Barcode Statis)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: pos.pesananMejaList.isNotEmpty
+                ? const Color(0xFFFFFBEB)
+                : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: pos.pesananMejaList.isNotEmpty
+                  ? const Color(0xFFF59E0B)
+                  : Colors.grey.shade200,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.table_restaurant_rounded,
+                    size: 16,
+                    color: pos.pesananMejaList.isNotEmpty
+                        ? const Color(0xFFB45309)
+                        : _brown,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      pos.pesananMejaList.isNotEmpty
+                          ? 'Pesanan Meja Masuk (${pos.pesananMejaList.length}) — Ketuk meja untuk bayar'
+                          : 'Pesanan Meja QR (Belum ada pesanan menunggu)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: pos.pesananMejaList.isNotEmpty
+                            ? const Color(0xFF92400E)
+                            : Colors.grey.shade700,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => pos.loadPesananMeja(),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(Icons.refresh_rounded, size: 17, color: _brown),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const QrMejaScreen()),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: _brown.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.qr_code_2_rounded, size: 14, color: _brown),
+                          SizedBox(width: 4),
+                          Text(
+                            'QR Meja',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _brown,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (pos.pesananMejaList.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: pos.pesananMejaList.map((ord) {
+                      final isSelected = pos.activePesananMejaId == ord.id;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: InputChip(
+                          selected: isSelected,
+                          selectedColor: _brown,
+                          backgroundColor: Colors.white,
+                          side: BorderSide(
+                            color: isSelected ? _brown : const Color(0xFFD97706),
+                          ),
+                          avatar: Icon(
+                            Icons.table_bar_rounded,
+                            size: 16,
+                            color: isSelected ? Colors.white : const Color(0xFFB45309),
+                          ),
+                          label: Text(
+                            'Meja ${ord.nomorMeja} · ${ord.totalQty} item (${_idr.format(ord.totalHarga)})',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: isSelected ? Colors.white : const Color(0xFF78350F),
+                            ),
+                          ),
+                          onPressed: () {
+                            pos.selectPesananMeja(ord);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Pesanan Meja ${ord.nomorMeja} (${ord.nomorPesanan}) dimuat ke keranjang.',
+                                ),
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          onDeleted: () async {
+                            await pos.cancelPesananMeja(ord.id);
+                          },
+                          deleteIconColor: isSelected ? Colors.white70 : Colors.red.shade400,
+                          deleteButtonTooltipMessage: 'Batalkan pesanan meja',
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+
         // Category chips
         if (pos.kategori.isNotEmpty)
           Container(
@@ -726,6 +869,84 @@ class _CartPanel extends StatelessWidget {
               ],
             ),
           ),
+          // Nomor Meja & Note Pesanan (untuk Bill Customer & Checker Kitchen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (pos.activePesananMejaId != null)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF10B981)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.qr_code_scanner_rounded, size: 15, color: Color(0xFF047857)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Dari QR Meja ${pos.nomorMeja} (${pos.activeNomorPesananMeja ?? ""})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF065F46),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: pos.clearActivePesananMeja,
+                          child: const Icon(Icons.close_rounded, size: 15, color: Color(0xFF065F46)),
+                        ),
+                      ],
+                    ),
+                  ),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 105,
+                      child: TextFormField(
+                        key: ValueKey('meja_${pos.activePesananMejaId ?? "manual"}_${pos.nomorMeja.isEmpty ? "e" : "f"}'),
+                        initialValue: pos.nomorMeja,
+                        onChanged: pos.setNomorMeja,
+                        decoration: InputDecoration(
+                          labelText: 'No. Meja',
+                          hintText: '01',
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        key: ValueKey('note_${pos.activePesananMejaId ?? "manual"}'),
+                        initialValue: pos.catatanPesanan,
+                        onChanged: pos.setCatatanPesanan,
+                        decoration: InputDecoration(
+                          labelText: 'Note Pesanan (Checker)',
+                          hintText: 'Request umum...',
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
           const Divider(height: 1),
           // Cart items
           Expanded(
@@ -880,7 +1101,11 @@ class _CartItemTile extends StatelessWidget {
                   (k) => k.id == item.menuItem.kategoriId, 
                   orElse: () => KategoriMenu(id: '', nama: '')).nama.toLowerCase();
               
-              if (kategoriName == 'minuman') {
+              if (kategoriName == 'minuman' ||
+                  kategoriName.contains('minum') ||
+                  kategoriName.contains('coffee') ||
+                  kategoriName.contains('kopi') ||
+                  kategoriName.contains('drink')) {
                 return Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 4),
                   child: Column(
@@ -924,14 +1149,39 @@ class _CartItemTile extends StatelessWidget {
                     ],
                   ),
                 );
-              } else if (kategoriName == 'makanan') {
+              } else if (kategoriName == 'makanan' ||
+                  kategoriName.contains('makan') ||
+                  kategoriName.contains('food') ||
+                  kategoriName.contains('main')) {
                 return Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 4),
-                  child: _VarianSelector(
-                    title: 'Level Pedas',
-                    options: const ['Tidak Pedas', 'Sedang', 'Pedas'],
-                    selectedValue: item.levelPedas,
-                    onChanged: (v) => pos.updateVarianMakanan(item.menuItem.id, levelPedas: v),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _VarianSelector(
+                        title: 'Level Pedas',
+                        options: const ['Tidak Pedas', 'Sedang', 'Pedas'],
+                        selectedValue: item.levelPedas,
+                        onChanged: (v) => pos.updateVarianMakanan(item.menuItem.id, levelPedas: v),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text('Adds on Makanan', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _textDim)),
+                      _AddonCheckbox(
+                        label: 'Tambah Nasi (+5000)',
+                        value: item.tambahNasi,
+                        onChanged: (v) => pos.updateVarianMakanan(item.menuItem.id, tambahNasi: v),
+                      ),
+                      _AddonCheckbox(
+                        label: 'Extra Telur (+4000)',
+                        value: item.extraTelur,
+                        onChanged: (v) => pos.updateVarianMakanan(item.menuItem.id, extraTelur: v),
+                      ),
+                      _AddonCheckbox(
+                        label: 'Extra Sambal (+2000)',
+                        value: item.extraSambal,
+                        onChanged: (v) => pos.updateVarianMakanan(item.menuItem.id, extraSambal: v),
+                      ),
+                    ],
                   ),
                 );
               }
@@ -1090,25 +1340,40 @@ class _PaymentDialog extends StatefulWidget {
 }
 
 class _PaymentDialogState extends State<_PaymentDialog> {
-  String _metode = 'cash';
+  String _metode = 'cash'; // 'cash' | 'qris' | 'debit'
   final _uangController = TextEditingController();
+  final _diskonController = TextEditingController();
+  bool _diskonIsPercent = false;
   double _uangDiterima = 0;
-  bool _qrisConfirmed = false;
+  double _diskonRaw = 0;
+  bool _nonCashConfirmed = false;
 
   static const _presets = [20000.0, 50000.0, 100000.0, 150000.0];
 
   @override
   void dispose() {
     _uangController.dispose();
+    _diskonController.dispose();
     super.dispose();
   }
 
+  double get _diskonNominal {
+    if (_diskonRaw <= 0) return 0;
+    final val = _diskonIsPercent
+        ? (widget.total * (_diskonRaw.clamp(0, 100) / 100.0)).roundToDouble()
+        : _diskonRaw;
+    return val.clamp(0.0, widget.total);
+  }
+
+  double get _totalAkhir =>
+      (widget.total - _diskonNominal).clamp(0.0, double.infinity);
+
   double get _kembalian =>
-      (_uangDiterima - widget.total).clamp(0, double.infinity);
+      (_uangDiterima - _totalAkhir).clamp(0, double.infinity);
 
   bool get _canSubmit {
-    if (_metode == 'cash') return _uangDiterima >= widget.total;
-    return _qrisConfirmed;
+    if (_metode == 'cash') return _uangDiterima >= _totalAkhir;
+    return _nonCashConfirmed;
   }
 
   @override
@@ -1127,98 +1392,183 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-              Row(
-                children: [
-                  Text('Pembayaran',
-                      style: GoogleFonts.outfit(
-                          fontSize: 20, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              // Total display
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: _cream,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
+                Row(
                   children: [
-                    const Text('Total Bayar',
-                        style: TextStyle(fontSize: 12.5, color: _textDim)),
-                    const SizedBox(height: 2),
-                    Text(
-                      _idr.format(widget.total),
-                      style: GoogleFonts.outfit(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: _brown),
+                    Text('Pembayaran',
+                        style: GoogleFonts.outfit(
+                            fontSize: 20, fontWeight: FontWeight.w700)),
+                    if (pos.nomorMeja.trim().isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _brown.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Meja ${pos.nomorMeja.trim()}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _brown,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
                     ),
                   ],
                 ),
-              ),
-              // Method toggle
-              Row(
-                children: [
-                  Expanded(
-                    child: _MethodButton(
-                      label: 'Cash',
-                      icon: Icons.payments_rounded,
-                      selected: _metode == 'cash',
-                      onTap: () => setState(() {
-                        _metode = 'cash';
-                        _qrisConfirmed = false;
-                      }),
+                // Diskon Input (Rp / %)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _diskonController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: InputDecoration(
+                          labelText: _diskonIsPercent ? 'Diskon (%)' : 'Diskon (Rp)',
+                          prefixText: _diskonIsPercent ? null : 'Rp ',
+                          suffixText: _diskonIsPercent ? '%' : null,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onChanged: (v) =>
+                            setState(() => _diskonRaw = double.tryParse(v) ?? 0),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _MethodButton(
-                      label: 'QRIS',
-                      icon: Icons.qr_code_scanner_rounded,
-                      selected: _metode == 'qris',
-                      onTap: () => setState(() => _metode = 'qris'),
+                    const SizedBox(width: 8),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('Rp', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: true, label: Text('%', style: TextStyle(fontSize: 12))),
+                      ],
+                      selected: {_diskonIsPercent},
+                      showSelectedIcon: false,
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        padding: WidgetStateProperty.all(const EdgeInsets.symmetric(horizontal: 10)),
+                      ),
+                      onSelectionChanged: (v) => setState(() => _diskonIsPercent = v.first),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              // Cash fields
-              if (_metode == 'cash') ...[
-                Text('Uang Diterima',
-                    style: GoogleFonts.outfit(
-                        fontWeight: FontWeight.w600, fontSize: 14)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _uangController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    prefixText: 'Rp ',
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: _brown, width: 2),
-                    ),
-                  ),
-                  onChanged: (v) =>
-                      setState(() => _uangDiterima = double.tryParse(v) ?? 0),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                // Preset buttons
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _presets
-                      .map((p) => OutlinedButton(
+                // Total display
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+                  margin: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _cream,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      if (_diskonNominal > 0)
+                        Text(
+                          'Subtotal ${_idr.format(widget.total)}  ·  Diskon -${_idr.format(_diskonNominal)}',
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFFB45309), fontWeight: FontWeight.w600),
+                        ),
+                      const Text('Total Bayar',
+                          style: TextStyle(fontSize: 12.5, color: _textDim)),
+                      const SizedBox(height: 2),
+                      Text(
+                        _idr.format(_totalAkhir),
+                        style: GoogleFonts.outfit(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: _brown),
+                      ),
+                    ],
+                  ),
+                ),
+                // Method toggle: Cash | QRIS | Debit
+                Row(
+                  children: [
+                    Expanded(
+                      child: _MethodButton(
+                        label: 'Cash',
+                        icon: Icons.payments_rounded,
+                        selected: _metode == 'cash',
+                        onTap: () => setState(() {
+                          _metode = 'cash';
+                          _nonCashConfirmed = false;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _MethodButton(
+                        label: 'QRIS',
+                        icon: Icons.qr_code_scanner_rounded,
+                        selected: _metode == 'qris',
+                        onTap: () => setState(() {
+                          _metode = 'qris';
+                          _nonCashConfirmed = false;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _MethodButton(
+                        label: 'Debit',
+                        icon: Icons.credit_card_rounded,
+                        selected: _metode == 'debit',
+                        onTap: () => setState(() {
+                          _metode = 'debit';
+                          _nonCashConfirmed = false;
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Cash fields
+                if (_metode == 'cash') ...[
+                  Text('Uang Diterima',
+                      style: GoogleFonts.outfit(
+                          fontWeight: FontWeight.w600, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _uangController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      prefixText: 'Rp ',
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _brown, width: 2),
+                      ),
+                    ),
+                    onChanged: (v) =>
+                        setState(() => _uangDiterima = double.tryParse(v) ?? 0),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () {
+                          _uangController.text = _totalAkhir.toInt().toString();
+                          setState(() => _uangDiterima = _totalAkhir);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: _brown),
+                          foregroundColor: _brown,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        child: const Text('Uang Pas', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                      ..._presets.map((p) => OutlinedButton(
                             onPressed: () {
                               _uangController.text = p.toInt().toString();
                               setState(() => _uangDiterima = p);
@@ -1226,141 +1576,145 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                             style: OutlinedButton.styleFrom(
                               side: const BorderSide(color: _brown),
                               foregroundColor: _brown,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 8),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8)),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
-                            child: Text(_idr.format(p),
-                                style: const TextStyle(fontSize: 12)),
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 12),
-                // Kembalian
-                if (_uangDiterima >= widget.total)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
+                            child: Text(_idr.format(p), style: const TextStyle(fontSize: 12)),
+                          )),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (_uangDiterima >= _totalAkhir)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Kembalian',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          Text(
+                            _idr.format(_kembalian),
+                            style: const TextStyle(
+                                color: Color(0xFF10B981),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16),
+                          ),
+                        ],
+                      ),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                ],
+                // QRIS Statis & Kartu Debit (konfirmasi masuk di aplikasi)
+                if (_metode == 'qris' || _metode == 'debit') ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      border: Border.all(color: Colors.grey.shade200),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
                       children: [
-                        const Text('Kembalian',
-                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        Container(
+                          width: 68,
+                          height: 68,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: Center(
+                            child: Icon(
+                              _metode == 'debit'
+                                  ? Icons.credit_card_rounded
+                                  : Icons.qr_code_2_rounded,
+                              size: 42,
+                              color: _brown,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                         Text(
-                          _idr.format(_kembalian),
-                          style: const TextStyle(
-                              color: Color(0xFF10B981),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16),
+                          _metode == 'debit'
+                              ? 'Pembayaran Kartu Debit · ${_idr.format(_totalAkhir)}'
+                              : 'QRIS Statis Cafe · ${_idr.format(_totalAkhir)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _metode == 'debit'
+                              ? 'Proses pembayaran kartu debit pada mesin EDC, pastikan transaksi approved, lalu centang konfirmasi di bawah.'
+                              : 'Minta pelanggan scan QRIS statis di meja kasir, cek mutasi rekening/merchant, lalu centang konfirmasi di bawah.',
+                          style: const TextStyle(fontSize: 12, color: _textDim),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        Material(
+                          color: _nonCashConfirmed
+                              ? const Color(0xFFECFDF5)
+                              : Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            side: BorderSide(
+                              color: _nonCashConfirmed
+                                  ? const Color(0xFF10B981)
+                                  : Colors.grey.shade300,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: CheckboxListTile(
+                            value: _nonCashConfirmed,
+                            onChanged: (val) =>
+                                setState(() => _nonCashConfirmed = val ?? false),
+                            activeColor: const Color(0xFF10B981),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            title: Text(
+                              _metode == 'debit'
+                                  ? 'Pembayaran Kartu Debit sudah berhasil & terverifikasi'
+                                  : 'Dana QRIS sudah masuk & terverifikasi',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
-              ],
-              // QRIS fields (QRIS statis cafe: validasi & konfirmasi pembayaran masuk)
-              if (_metode == 'qris') ...[
-                Container(
+                ],
+                const SizedBox(height: 18),
+                SizedBox(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade50,
-                    border: Border.all(color: Colors.grey.shade200),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.grey.shade200),
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.qr_code_2_rounded,
-                              size: 48, color: _brown),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'QRIS Statis Cafe · ${_idr.format(widget.total)}',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 14),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Minta pelanggan scan QRIS statis di meja kasir, cek mutasi rekening/merchant, lalu centang konfirmasi di bawah.',
-                        style: TextStyle(fontSize: 12, color: _textDim),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      Material(
-                        color: _qrisConfirmed
-                            ? const Color(0xFFECFDF5)
-                            : Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(
-                            color: _qrisConfirmed
-                                ? const Color(0xFF10B981)
-                                : Colors.grey.shade300,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: CheckboxListTile(
-                          value: _qrisConfirmed,
-                          onChanged: (val) =>
-                              setState(() => _qrisConfirmed = val ?? false),
-                          activeColor: const Color(0xFF10B981),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          dense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          title: const Text(
-                            'Dana QRIS sudah masuk & terverifikasi',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  height: 52,
+                  child: ElevatedButton(
+                    onPressed: (_canSubmit && !pos.isSubmitting)
+                        ? () => _submit(context, pos)
+                        : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _brown,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: Colors.grey.shade300,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: pos.isSubmitting
+                        ? const CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2)
+                        : Text('Konfirmasi Pembayaran',
+                            style: GoogleFonts.outfit(
+                                fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
                 ),
               ],
-              const SizedBox(height: 20),
-              // Submit button
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: (_canSubmit && !pos.isSubmitting)
-                      ? () => _submit(context, pos)
-                      : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _brown,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.grey.shade300,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: pos.isSubmitting
-                      ? const CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2)
-                      : Text('Konfirmasi Pembayaran',
-                          style: GoogleFonts.outfit(
-                              fontSize: 16, fontWeight: FontWeight.w700)),
-                ),
-              ),
-            ],
             ),
           ),
         ),
@@ -1371,7 +1725,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   Future<void> _submit(BuildContext context, PosProvider pos) async {
     final result = await pos.submitTransaksi(
       metodeBayar: _metode,
-      uangDiterima: _metode == 'cash' ? _uangDiterima : widget.total,
+      uangDiterima: _metode == 'cash' ? _uangDiterima : _totalAkhir,
+      diskonOverride: _diskonNominal,
     );
 
     if (!context.mounted) return;
@@ -1396,10 +1751,12 @@ class _PaymentDialogState extends State<_PaymentDialog> {
 }
 
 void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
-  final kembalian = double.tryParse(data['kembalian']?.toString() ?? '0') ?? 0.0;
-  final totalHarga = double.tryParse(data['total_harga']?.toString() ?? '0') ?? 0.0;
-  final uangDiterima = double.tryParse(data['uang_diterima']?.toString() ?? '0') ?? 0.0;
-  final metodeBayar = (data['metode_bayar'] ?? 'cash').toString();
+  final printable = PrintableOrderData.fromTransaksiJson(data);
+  final kembalian = printable.kembalian ?? 0.0;
+  final totalHarga = printable.totalHarga;
+  final diskon = printable.diskon;
+  final uangDiterima = printable.uangDiterima ?? 0.0;
+  final metodeBayar = printable.metodeBayar;
 
   showDialog(
     context: context,
@@ -1408,7 +1765,7 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
+        constraints: const BoxConstraints(maxWidth: 420),
         child: Padding(
           padding: const EdgeInsets.all(22),
           child: Column(
@@ -1416,20 +1773,19 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
             children: [
               const Icon(Icons.check_circle_rounded,
                   color: Color(0xFF10B981), size: 48),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text('Transaksi Berhasil',
                   style: GoogleFonts.outfit(
                       fontSize: 20, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
               Text(
-                'No. ${data['nomor_transaksi'] ?? '-'}',
+                'No. ${printable.nomorTransaksi}${printable.nomorMeja != null && printable.nomorMeja!.isNotEmpty ? " · Meja ${printable.nomorMeja}" : ""}',
                 style: const TextStyle(color: _textDim, fontSize: 13),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
                   color: Colors.grey.shade50,
                   borderRadius: BorderRadius.circular(12),
@@ -1445,14 +1801,31 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          metodeBayar.toLowerCase() == 'qris'
-                              ? 'QRIS Statis'
-                              : 'Tunai / Cash',
+                          printable.metodeBayarLabel,
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 13),
                         ),
                       ],
                     ),
+                    if (diskon > 0) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text('Diskon',
+                                style: TextStyle(color: _textDim, fontSize: 13)),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '- ${_idr.format(diskon)}',
+                            style: const TextStyle(
+                                color: Color(0xFFB45309),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Row(
                       children: [
@@ -1468,15 +1841,13 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
                         ),
                       ],
                     ),
-                    if (metodeBayar.toLowerCase() == 'cash' &&
-                        uangDiterima > 0) ...[
+                    if (metodeBayar.toLowerCase() == 'cash' && uangDiterima > 0) ...[
                       const SizedBox(height: 6),
                       Row(
                         children: [
                           const Expanded(
                             child: Text('Tunai Diterima',
-                                style:
-                                    TextStyle(color: _textDim, fontSize: 13)),
+                                style: TextStyle(color: _textDim, fontSize: 13)),
                           ),
                           const SizedBox(width: 8),
                           Text(_idr.format(uangDiterima),
@@ -1488,10 +1859,9 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
                 ),
               ),
               if (kembalian > 0) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   decoration: BoxDecoration(
                     color: _cream,
                     borderRadius: BorderRadius.circular(12),
@@ -1514,7 +1884,46 @@ void _showStrukDialog(BuildContext context, Map<String, dynamic> data) {
                   ),
                 ),
               ],
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
+              // Print Bill Customer & Print Checker Kitchen
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => BillCheckerPreviewDialog.show(
+                        dialogCtx,
+                        data: printable,
+                        initialTab: 0,
+                      ),
+                      icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                      label: const Text('Bill Customer', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _brown,
+                        side: const BorderSide(color: _brown),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => BillCheckerPreviewDialog.show(
+                        dialogCtx,
+                        data: printable,
+                        initialTab: 1,
+                      ),
+                      icon: const Icon(Icons.soup_kitchen_rounded, size: 16),
+                      label: const Text('Checker Kitchen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFB45309),
+                        side: const BorderSide(color: Color(0xFFB45309)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -1558,7 +1967,7 @@ class _MethodButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         decoration: BoxDecoration(
           color: selected ? _brown : Colors.transparent,
           border: Border.all(color: selected ? _brown : Colors.grey.shade300),
@@ -1567,14 +1976,18 @@ class _MethodButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: selected ? Colors.white : _textDim, size: 18),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                  color: selected ? Colors.white : _textDim,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14),
+            Icon(icon, color: selected ? Colors.white : _textDim, size: 17),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: selected ? Colors.white : _textDim,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13),
+              ),
             ),
           ],
         ),

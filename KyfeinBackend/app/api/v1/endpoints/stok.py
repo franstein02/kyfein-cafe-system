@@ -18,10 +18,13 @@ from app.models.jadwal import JadwalShift
 from app.models.absensi import Absensi
 from app.models.master_data import Bahan, Menu, MenuResep, KategoriMenu
 from app.models.transaksi import Transaksi, TransaksiDetail
+from app.models.pengeluaran_internal import (
+    PengeluaranInternal, PengeluaranInternalItem, PengeluaranInternalBahan
+)
 from app.models.karyawan import Karyawan
 from app.schemas.stok import (
     StokOpnameCreate, StokOpnameOut,
-    BarangKeluarCreate, BarangKeluarOut,
+    BarangKeluarCreate, BarangKeluarOut, BarangKeluarDetailOut, BarangKeluarRekapResponse,
     BarangMasukCreate, BarangMasukOut,
     BarangMasukRekapDetailOut, BarangMasukRekapItemOut, BarangMasukRekapResponse,
     StokGudangOut, StokGudangAdminOut, StokGudangBomItemOut, StokGudangUpdate,
@@ -592,16 +595,33 @@ async def record_barang_keluar(
     current_user: Karyawan = Depends(get_current_user)
 ):
     """
-    TRANSFER GUDANG -> TITIK (BAR/KITCHEN):
+    TRANSFER GUDANG -> TITIK (BAR / KITCHEN / EKSTERNAL):
     - Karyawan wajib on-duty (punya jadwal shift berjalan dan sudah absen masuk).
-    - Validasi area_kerja: jika shift bar/kitchen, titik_tujuan wajib sesuai area_kerja shift aktif.
-    - Mengurangi stok_gudang. Tidak menambah stok_titik secara langsung.
+    - Jika titik_tujuan='eksternal' (mis. cafe cabang lain):
+      * Hanya Admin/Owner yang dapat mencatat transfer eksternal.
+      * Wajib mengisi nama tujuan_eksternal.
+      * Nilai barang keluar (qty x harga_rata_rata) dicatat agar dikeluarkan dari beban belanja bahan
+        & arus kas cafe ini sehingga TIDAK merusak perhitungan BOM, HPP, maupun laba bersih.
+    - Mengurangi stok_gudang secara presisi (konversi kemasan besar otomatis jika eceran tidak cukup).
     """
     now = now_local()
     active_shift = await require_on_duty_karyawan(db, current_user, now)
 
-    # Validasi area kerja berlaku untuk karyawan bar/kitchen. Admin/Owner memiliki hak akses penuh ke semua area.
-    if current_user.role == "karyawan" and active_shift:
+    if not data.items:
+        raise HTTPException(status_code=400, detail="List items barang keluar tidak boleh kosong")
+
+    if data.titik_tujuan == "eksternal":
+        if current_user.role not in ["admin", "owner"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Hanya Admin/Owner yang dapat mencatat barang keluar ke pihak eksternal (cabang lain).",
+            )
+        if not data.tujuan_eksternal or not data.tujuan_eksternal.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Nama tujuan eksternal (misal: Cafe Cabang Lain) wajib diisi.",
+            )
+    elif current_user.role == "karyawan" and active_shift:
         if active_shift.area_kerja in ["bar", "kitchen"] and active_shift.area_kerja != data.titik_tujuan:
             raise HTTPException(
                 status_code=400,
@@ -610,37 +630,189 @@ async def record_barang_keluar(
 
     new_bk = BarangKeluar(
         titik_tujuan=data.titik_tujuan,
+        tujuan_eksternal=(data.tujuan_eksternal or "").strip() or None if data.titik_tujuan == "eksternal" else None,
+        catatan=(data.catatan or "").strip() or None,
+        nilai_keluar=Decimal("0.00"),
         karyawan_id=current_user.id,
-        waktu=now_local()
+        waktu=now
     )
     db.add(new_bk)
     await db.flush()
 
+    total_nilai_keluar = Decimal("0.00")
     for item in data.items:
+        bahan = await db.get(Bahan, item.bahan_id)
+        if not bahan:
+            raise HTTPException(status_code=404, detail=f"Bahan ID {item.bahan_id} tidak ditemukan")
+
+        isi_raw = Decimal(str(bahan.isi_per_kemasan or 0))
+        isi_eff = isi_raw if isi_raw > 0 else Decimal("1")
+
+        req_kemasan = int(item.jumlah_kemasan_besar or 0)
+        req_kecil = Decimal(str(item.jumlah_satuan_kecil or 0))
+        if req_kemasan > 0 or req_kecil > 0:
+            qty_keluar = Decimal(req_kemasan) * isi_eff + req_kecil
+        else:
+            qty_keluar = Decimal(str(item.jumlah or 0))
+
+        if qty_keluar <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Jumlah keluar untuk bahan '{bahan.nama}' harus lebih dari 0.",
+            )
+
+        harga_avg = Decimal(str(bahan.harga_rata_rata or 0)).quantize(Decimal("0.01"))
+        sub_nilai = (qty_keluar * harga_avg).quantize(Decimal("0.01"))
+        total_nilai_keluar += sub_nilai
+
         detail = BarangKeluarDetail(
             barang_keluar_id=new_bk.id,
             bahan_id=item.bahan_id,
-            jumlah=item.jumlah
+            jumlah=qty_keluar,
+            harga_satuan=harga_avg,
+            subtotal_nilai=sub_nilai,
         )
         db.add(detail)
 
         sg_res = await db.execute(select(StokGudang).where(StokGudang.bahan_id == item.bahan_id))
         sg = sg_res.scalars().first()
         if sg:
-            if sg.jumlah_satuan_kecil < item.jumlah:
+            total_kecil = (
+                Decimal(str(sg.jumlah_kemasan_besar or 0)) * isi_eff
+                + Decimal(str(sg.jumlah_satuan_kecil or 0))
+            )
+            if total_kecil < qty_keluar:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Stok gudang untuk bahan ID {item.bahan_id} tidak mencukupi"
+                    detail=f"Stok gudang untuk bahan '{bahan.nama}' tidak mencukupi"
                 )
-            sg.jumlah_satuan_kecil -= item.jumlah
+            if (
+                req_kemasan > 0
+                and int(sg.jumlah_kemasan_besar or 0) >= req_kemasan
+                and Decimal(str(sg.jumlah_satuan_kecil or 0)) >= req_kecil
+            ):
+                sg.jumlah_kemasan_besar = int(sg.jumlah_kemasan_besar or 0) - req_kemasan
+                sg.jumlah_satuan_kecil = Decimal(str(sg.jumlah_satuan_kecil or 0)) - req_kecil
+            elif req_kemasan == 0 and Decimal(str(sg.jumlah_satuan_kecil or 0)) >= qty_keluar:
+                sg.jumlah_satuan_kecil = Decimal(str(sg.jumlah_satuan_kecil)) - qty_keluar
+            else:
+                sisa_total = total_kecil - qty_keluar
+                if isi_raw > 0:
+                    new_kemasan = int(sisa_total // isi_raw)
+                    sg.jumlah_kemasan_besar = new_kemasan
+                    sg.jumlah_satuan_kecil = sisa_total - (Decimal(new_kemasan) * isi_raw)
+                else:
+                    sg.jumlah_kemasan_besar = 0
+                    sg.jumlah_satuan_kecil = sisa_total
 
+    new_bk.nilai_keluar = total_nilai_keluar.quantize(Decimal("0.01"))
     await db.commit()
     bk_res = await db.execute(
         select(BarangKeluar)
-        .options(selectinload(BarangKeluar.details))
+        .options(
+            selectinload(BarangKeluar.karyawan),
+            selectinload(BarangKeluar.details).selectinload(BarangKeluarDetail.bahan),
+        )
         .where(BarangKeluar.id == new_bk.id)
     )
-    return bk_res.scalars().first()
+    saved = bk_res.scalars().first()
+    return _serialize_barang_keluar(saved, include_pricing=current_user.role in ["admin", "owner"])
+
+
+def _serialize_barang_keluar(r: BarangKeluar, include_pricing: bool = True) -> BarangKeluarOut:
+    details_out: List[BarangKeluarDetailOut] = []
+    for d in r.details:
+        b = d.bahan
+        isi_raw = Decimal(str(b.isi_per_kemasan or 0)) if b else Decimal("0")
+        qty_tot = Decimal(str(d.jumlah or 0))
+        if isi_raw > 0:
+            jml_kemasan = int(qty_tot // isi_raw)
+            sisa_kecil = qty_tot - (Decimal(jml_kemasan) * isi_raw)
+        else:
+            jml_kemasan = 0
+            sisa_kecil = qty_tot
+        details_out.append(
+            BarangKeluarDetailOut(
+                id=d.id,
+                bahan_id=d.bahan_id,
+                nama_bahan=b.nama if b else "-",
+                satuan=b.satuan if b else "",
+                isi_per_kemasan=isi_raw,
+                jumlah_kemasan_besar=jml_kemasan,
+                jumlah_satuan_kecil=sisa_kecil,
+                jumlah=qty_tot,
+                harga_satuan=Decimal(str(d.harga_satuan or 0)) if include_pricing else Decimal("0"),
+                subtotal_nilai=Decimal(str(d.subtotal_nilai or 0)) if include_pricing else Decimal("0"),
+            )
+        )
+    nilai = Decimal(str(r.nilai_keluar or 0)).quantize(Decimal("0.01")) if include_pricing else Decimal("0.00")
+    return BarangKeluarOut(
+        id=r.id,
+        titik_tujuan=r.titik_tujuan,
+        tujuan_eksternal=r.tujuan_eksternal,
+        catatan=r.catatan,
+        nilai_keluar=nilai,
+        karyawan_id=r.karyawan_id,
+        nama_karyawan=r.karyawan.nama if r.karyawan else "-",
+        waktu=r.waktu,
+        details=details_out,
+    )
+
+
+@router.get("/barang-keluar", response_model=BarangKeluarRekapResponse)
+async def list_barang_keluar(
+    titik_tujuan: Optional[Literal['bar', 'kitchen', 'eksternal']] = None,
+    tanggal_mulai: Optional[date] = None,
+    tanggal_selesai: Optional[date] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Karyawan = Depends(get_current_user),
+):
+    """
+    Rekap riwayat barang keluar gudang (Bar, Kitchen, dan Transfer Eksternal) untuk audit.
+    - Admin/Owner melihat seluruh riwayat beserta nilai AVG rupiah.
+    - Karyawan on-duty dapat melihat riwayat keluar (qty kemasan & satuan) tanpa nominal rupiah.
+    """
+    is_admin = current_user.role in ["admin", "owner"]
+    if not is_admin:
+        await require_on_duty_karyawan(db, current_user, now_local())
+
+    stmt = (
+        select(BarangKeluar)
+        .options(
+            selectinload(BarangKeluar.karyawan),
+            selectinload(BarangKeluar.details).selectinload(BarangKeluarDetail.bahan),
+        )
+        .order_by(BarangKeluar.waktu.desc(), BarangKeluar.created_at.desc())
+    )
+    if titik_tujuan:
+        stmt = stmt.where(BarangKeluar.titik_tujuan == titik_tujuan)
+    if tanggal_mulai:
+        stmt = stmt.where(BarangKeluar.waktu >= datetime.combine(tanggal_mulai, datetime.min.time()))
+    if tanggal_selesai:
+        stmt = stmt.where(BarangKeluar.waktu <= datetime.combine(tanggal_selesai, datetime.max.time()))
+
+    rows = (await db.execute(stmt)).scalars().all()
+    items_out: List[BarangKeluarOut] = []
+    tot_keluar = Decimal("0.00")
+    tot_eksternal = Decimal("0.00")
+    tot_items = 0
+
+    for r in rows:
+        out_item = _serialize_barang_keluar(r, include_pricing=is_admin)
+        tot_items += len(out_item.details)
+        if is_admin:
+            tot_keluar += out_item.nilai_keluar
+            if r.titik_tujuan == "eksternal":
+                tot_eksternal += out_item.nilai_keluar
+        items_out.append(out_item)
+
+    return BarangKeluarRekapResponse(
+        total_transaksi=len(items_out),
+        total_item_keluar=tot_items,
+        total_nilai_keluar=tot_keluar.quantize(Decimal("0.01")),
+        total_nilai_eksternal=tot_eksternal.quantize(Decimal("0.01")),
+        items=items_out,
+    )
 
 async def _build_stok_gudang_admin_list(
     db: AsyncSession,
@@ -1124,9 +1296,13 @@ async def _compute_opname_bom_and_shift_data(
                 stok_akhir_map[k] = Decimal(str(d.jumlah))
                 shift_akhir_map[(op.jadwal_shift_id, d.bahan_id, t)] = Decimal(str(d.jumlah))
 
-    # 4. Transfer masuk (BarangKeluar gudang -> titik) pada tanggal ini
+    # 4. Transfer masuk (BarangKeluar gudang -> titik bar/kitchen SAJA; eksternal dikecualikan agar tidak merusak BOM/opname!)
     bk_query = select(BarangKeluar).options(selectinload(BarangKeluar.details)).where(
-        and_(BarangKeluar.waktu >= start_dt, BarangKeluar.waktu <= end_dt)
+        and_(
+            BarangKeluar.waktu >= start_dt,
+            BarangKeluar.waktu <= end_dt,
+            BarangKeluar.titik_tujuan.in_(["bar", "kitchen"]),
+        )
     )
     if titik:
         bk_query = bk_query.where(BarangKeluar.titik_tujuan == titik)
@@ -1206,6 +1382,51 @@ async def _compute_opname_bom_and_shift_data(
                     }
                 bom_menu_map[menu_key]["qty_terjual"] += d.qty
                 bom_menu_map[menu_key]["subtotal_bom"] += subtotal_bom
+
+    # 5b. Pengeluaran Internal (konsumsi Bar/Barista/Kitchen/Owner/Keluarga + menu custom)
+    # Ikut dihitung sebagai pemakaian bahan sah (BOM internal) agar tidak terdeteksi sebagai tumpah/susut!
+    pi_rows = (
+        await db.execute(
+            select(PengeluaranInternal)
+            .options(
+                selectinload(PengeluaranInternal.items)
+                .selectinload(PengeluaranInternalItem.bahan_details)
+            )
+            .where(PengeluaranInternal.tanggal == tanggal)
+        )
+    ).scalars().all()
+    for pi in pi_rows:
+        pi_dt = pi.waktu or start_dt
+        for pi_item in pi.items:
+            r_titik = pi_item.area_produksi or "bar"
+            if titik and r_titik != titik:
+                continue
+            target_sid = _resolve_shift_id(r_titik, pi_dt)
+            pihak_lbl = (pi.pihak or "internal").capitalize()
+            for bd in pi_item.bahan_details:
+                b_id = bd.bahan_id
+                used_qty = Decimal(str(bd.jumlah_terpakai or 0))
+                if used_qty <= 0:
+                    continue
+                key = (b_id, r_titik)
+                bom_usage[key] = bom_usage.get(key, Decimal("0")) + used_qty
+                if target_sid:
+                    sk = (target_sid, b_id, r_titik)
+                    shift_bom_usage[sk] = shift_bom_usage.get(sk, Decimal("0")) + used_qty
+
+                tag_id = f"internal-{pi_item.id}"
+                menu_key = (b_id, r_titik, tag_id)
+                per_unit = (used_qty / Decimal(max(int(pi_item.qty or 1), 1))).quantize(Decimal("0.001"))
+                if menu_key not in bom_menu_map:
+                    bom_menu_map[menu_key] = {
+                        "menu_id": tag_id,
+                        "nama_menu": f"[Internal · {pihak_lbl}] {pi_item.nama_item}",
+                        "qty_terjual": 0,
+                        "takaran": per_unit,
+                        "subtotal_bom": Decimal("0"),
+                    }
+                bom_menu_map[menu_key]["qty_terjual"] += int(pi_item.qty or 1)
+                bom_menu_map[menu_key]["subtotal_bom"] += used_qty
 
     # 6. Bangun perbandingan Shift 1 vs Shift 2 per bahan & titik
     titik_list = [titik] if titik else ["bar", "kitchen"]

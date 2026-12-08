@@ -12,6 +12,7 @@ import '../widgets/edit_stok_gudang_dialog.dart';
 import 'barang_keluar_screen.dart';
 import 'barang_masuk_screen.dart';
 import 'rekap_barang_masuk_screen.dart';
+import 'riwayat_barang_keluar_screen.dart';
 import 'stok_titik_screen.dart';
 
 /// Pembungkus: membuat provider khusus modul stok (tanpa perlu ubah main.dart).
@@ -117,6 +118,19 @@ class _StokGudangView extends StatelessWidget {
                       icon: const Icon(Icons.receipt_long_outlined, size: 18),
                       label: const Text('Rekap Masuk & Harga'),
                     ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChangeNotifierProvider.value(
+                          value: p,
+                          child: const RiwayatBarangKeluarScreen(),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.outbox_rounded, size: 18),
+                    label: const Text('Riwayat Keluar'),
+                  ),
                   OutlinedButton.icon(
                     onPressed: () => Navigator.push(
                       context,

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/page_refresh_scope.dart';
 import '../../../stok/presentation/widgets/rekap_barang_masuk_section.dart';
+import '../../../stok/presentation/widgets/rekap_barang_keluar_section.dart';
 import '../../providers/reporting_provider.dart';
 
 class ReportingScreen extends StatefulWidget {
@@ -255,6 +256,12 @@ class _ReportingScreenState extends State<ReportingScreen> {
                   });
                   _reloadProfitAndBreakdown();
                 },
+        ),
+        const SizedBox(height: 20),
+        RekapBarangKeluarSection(
+          rekap: prov.barangKeluarRekap,
+          isLoading: prov.isLoading,
+          showPricing: true,
         ),
         const SizedBox(height: 20),
         _buildStokMenipisSection(stokMenipis),
@@ -678,13 +685,17 @@ class _ReportingScreenState extends State<ReportingScreen> {
         (omzet > 0 ? (labaKotor / omzet) * 100.0 : 0.0);
     final opBulanan = report?.pengeluaranBulananProRata ?? 0.0;
     final opMendadak = report?.pengeluaranMendadak ?? 0.0;
+    final opInternal = report?.pengeluaranInternal ?? 0.0;
     final totalOps = report?.totalOperasional ?? (opBulanan + opMendadak);
-    final netProfit = report?.netProfit ?? (labaKotor - totalOps);
+    final netProfit = report?.netProfit ?? (labaKotor - totalOps - opInternal);
     final netMargin = report?.netMarginPersen ??
         (omzet > 0 ? (netProfit / omzet) * 100.0 : 0.0);
 
     final belanjaBahan = report?.totalBelanjaBarangMasuk ?? 0.0;
-    final totalKasKeluar = report?.totalPengeluaranKas ?? (totalOps + belanjaBahan);
+    final keluarEksternal = report?.totalBarangKeluarEksternal ?? 0.0;
+    final belanjaBersih = report?.totalBelanjaBarangMasukBersih ??
+        (belanjaBahan - keluarEksternal).clamp(0.0, double.infinity);
+    final totalKasKeluar = report?.totalPengeluaranKas ?? (totalOps + belanjaBersih);
     final arusKas = report?.arusKasBersih ?? (omzet - totalKasKeluar);
 
     final stokGudangVal = report?.nilaiAsetStokGudang ?? 0.0;
@@ -739,6 +750,7 @@ class _ReportingScreenState extends State<ReportingScreen> {
           ),
           _statementRow('(−) Biaya Operasional Bulanan (Pro-Rata)', -opBulanan, isDeduction: true),
           _statementRow('(−) Biaya Operasional Mendadak', -opMendadak, isDeduction: true),
+          _statementRow('(−) Pengeluaran Internal (Konsumsi Tim/Owner)', -opInternal, isDeduction: true),
           _statementTotalRow(
             '(=) Laba Bersih Usaha (Margin ${netMargin.toStringAsFixed(1)}%)',
             netProfit,
@@ -751,6 +763,8 @@ class _ReportingScreenState extends State<ReportingScreen> {
           const SizedBox(height: 8),
           _statementRow('Kas Masuk dari Penjualan', omzet, positivePrefix: true),
           _statementRow('(−) Belanja Stok Bahan Gudang (Barang Masuk)', -belanjaBahan, isDeduction: true),
+          if (keluarEksternal > 0)
+            _statementRow('(+) Dikeluarkan ke Eksternal / Cabang Lain', keluarEksternal, positivePrefix: true),
           _statementRow('(−) Beban Operasional Periode', -totalOps, isDeduction: true),
           _statementSubtotalRow(
             '(−) Total Seluruh Pengeluaran Kas',
@@ -1093,11 +1107,16 @@ class _ReportingScreenState extends State<ReportingScreen> {
   Widget _buildTransaksiSummaryCard(ProfitReportModel? report) {
     final selesai = report?.jumlahTransaksi ?? 0;
     final batal = report?.jumlahTransaksiDibatalkan ?? 0;
+    final totalItem = report?.totalItemTerjual ?? 0;
+    final totalMinuman = report?.totalMinumanTerjual ?? 0;
+    final totalMakanan = report?.totalMakananTerjual ?? 0;
     final cash = report?.totalCash ?? 0.0;
     final qris = report?.totalQris ?? 0.0;
-    final totalBayar = cash + qris;
+    final debit = report?.totalDebit ?? 0.0;
+    final totalBayar = cash + qris + debit;
     final cashPct = totalBayar > 0 ? (cash / totalBayar) * 100 : 0.0;
     final qrisPct = totalBayar > 0 ? (qris / totalBayar) * 100 : 0.0;
+    final debitPct = totalBayar > 0 ? (debit / totalBayar) * 100 : 0.0;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1142,7 +1161,7 @@ class _ReportingScreenState extends State<ReportingScreen> {
           ),
           const SizedBox(height: 14),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAF8),
               borderRadius: BorderRadius.circular(12),
@@ -1157,25 +1176,41 @@ class _ReportingScreenState extends State<ReportingScreen> {
                         label: 'Tunai (Cash)',
                         value: _currencyFormat.format(cash),
                         subLabel: totalBayar > 0
-                            ? '${cashPct.toStringAsFixed(0)}% dari total'
-                            : 'Pembayaran tunai',
+                            ? '${cashPct.toStringAsFixed(0)}%'
+                            : 'Tunai',
                         dotColor: const Color(0xFF0F766E),
                       ),
                     ),
                     Container(
                       width: 1,
-                      height: 40,
+                      height: 38,
                       color: const Color(0xFFE3E9E5),
-                      margin: const EdgeInsets.symmetric(horizontal: 12),
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     Expanded(
                       child: _cleanMetricCell(
                         label: 'QRIS Statis',
                         value: _currencyFormat.format(qris),
                         subLabel: totalBayar > 0
-                            ? '${qrisPct.toStringAsFixed(0)}% dari total'
-                            : 'Pembayaran QRIS',
+                            ? '${qrisPct.toStringAsFixed(0)}%'
+                            : 'QRIS',
                         dotColor: const Color(0xFF4338CA),
+                      ),
+                    ),
+                    Container(
+                      width: 1,
+                      height: 38,
+                      color: const Color(0xFFE3E9E5),
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    Expanded(
+                      child: _cleanMetricCell(
+                        label: 'Kartu Debit',
+                        value: _currencyFormat.format(debit),
+                        subLabel: totalBayar > 0
+                            ? '${debitPct.toStringAsFixed(0)}%'
+                            : 'Debit EDC',
+                        dotColor: const Color(0xFF1D4ED8),
                       ),
                     ),
                   ],
@@ -1198,6 +1233,11 @@ class _ReportingScreenState extends State<ReportingScreen> {
                               flex: (qrisPct * 10).round().clamp(1, 1000),
                               child: Container(color: const Color(0xFF4338CA)),
                             ),
+                          if (debit > 0)
+                            Expanded(
+                              flex: (debitPct * 10).round().clamp(1, 1000),
+                              child: Container(color: const Color(0xFF1D4ED8)),
+                            ),
                         ],
                       ),
                     ),
@@ -1207,6 +1247,19 @@ class _ReportingScreenState extends State<ReportingScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _inlineKeyValue(
+                  dotColor: const Color(0xFF15803D),
+                  label: 'Item Terjual',
+                  value: '$totalItem (Minuman $totalMinuman · Makanan $totalMakanan)',
+                  valueColor: const Color(0xFF15803D),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(

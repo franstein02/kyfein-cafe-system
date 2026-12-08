@@ -11,9 +11,11 @@ from sqlalchemy.orm import selectinload
 from app.core.deps import get_db, get_current_user
 from app.core.utils import now_local
 from app.core.foto_helper import validate_and_claim_foto
+from app.core.addon_helper import hitung_tambahan_addon
 from app.core.transaksi_helper import is_transaksi_locked, hitung_hpp_satuan
 from app.core.firebase_config import send_push_notification
 from app.models.transaksi import Transaksi, TransaksiDetail
+from app.models.pesanan_meja import PesananMeja
 from app.models.master_data import Menu, KategoriMenu
 from app.models.jadwal import JadwalShift
 from app.models.stok import StokOpname
@@ -24,6 +26,7 @@ from app.api.v1.endpoints.kds import kds_manager
 from app.services.jadwal_service import get_shift_berjalan, require_on_duty_karyawan
 
 router = APIRouter()
+
 
 @router.get("", response_model=List[TransaksiOut])
 @router.get("/", response_model=List[TransaksiOut], include_in_schema=False)
@@ -63,6 +66,111 @@ async def list_transaksi(
     result = await db.execute(query)
     return result.scalars().all()
 
+
+@router.get("/shift-aktif/laporan", response_model=ActiveShiftSummaryOut)
+async def get_active_shift_report(
+    jadwal_shift_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Karyawan = Depends(get_current_user)
+):
+    """
+    LAPORAN SHIFT AKTIF KARYAWAN:
+    Read-only query on-demand dari tabel transaksi & detail WHERE jadwal_shift_id = shift aktif
+    untuk sanity check mandiri kasir sebelum submit opname akhir shift.
+    """
+    now = now_local()
+    if jadwal_shift_id:
+        shift = await db.get(JadwalShift, jadwal_shift_id)
+        if not shift:
+            raise HTTPException(status_code=404, detail="Jadwal shift tidak ditemukan")
+        active_shift = await get_shift_berjalan(db, shift.karyawan_id, now)
+        if not active_shift or shift.id != active_shift.id:
+            raise HTTPException(
+                status_code=400,
+                detail="Laporan shift aktif hanya untuk shift yang sedang berjalan"
+            )
+    else:
+        shift = await get_shift_berjalan(db, current_user.id, now)
+        if not shift:
+            raise HTTPException(
+                status_code=404,
+                detail="Tidak ada jadwal shift yang sedang berjalan"
+            )
+        jadwal_shift_id = shift.id
+
+    if shift.karyawan_id != current_user.id and current_user.role == "karyawan":
+        raise HTTPException(
+            status_code=403,
+            detail="Tidak dapat melihat laporan shift milik karyawan lain."
+        )
+
+    # Ambil transaksi berstatus selesai pada shift ini
+    result = await db.execute(
+        select(Transaksi).where(
+            and_(
+                Transaksi.jadwal_shift_id == jadwal_shift_id,
+                Transaksi.status == "selesai"
+            )
+        )
+    )
+    transactions = result.scalars().all()
+
+    total_trx = len(transactions)
+    total_penjualan = Decimal("0")
+    total_diskon = Decimal("0")
+    total_cash = Decimal("0")
+    total_qris = Decimal("0")
+    total_debit = Decimal("0")
+
+    for t in transactions:
+        total_penjualan += Decimal(str(t.total_harga or 0))
+        total_diskon += Decimal(str(t.diskon or 0))
+        if t.metode_bayar == "cash":
+            total_cash += Decimal(str(t.total_harga or 0))
+        elif t.metode_bayar == "qris":
+            total_qris += Decimal(str(t.total_harga or 0))
+        elif t.metode_bayar == "debit":
+            total_debit += Decimal(str(t.total_harga or 0))
+
+    is_locked = await is_transaksi_locked(db, jadwal_shift_id)
+
+    return ActiveShiftSummaryOut(
+        jadwal_shift_id=shift.id,
+        karyawan_id=shift.karyawan_id,
+        tanggal=shift.tanggal.isoformat(),
+        shift=shift.shift,
+        total_transaksi=total_trx,
+        total_penjualan=total_penjualan,
+        total_diskon=total_diskon,
+        total_cash=total_cash,
+        total_qris=total_qris,
+        total_debit=total_debit,
+        shift_locked_by_opname=is_locked
+    )
+
+
+@router.get("/{transaksi_id}", response_model=TransaksiOut)
+async def get_transaksi_detail(
+    transaksi_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Karyawan = Depends(get_current_user),
+):
+    await require_on_duty_karyawan(db, current_user, now_local())
+    res = await db.execute(
+        select(Transaksi)
+        .options(
+            selectinload(Transaksi.details).selectinload(TransaksiDetail.menu).selectinload(Menu.kategori),
+            selectinload(Transaksi.details).selectinload(TransaksiDetail.transaksi),
+            selectinload(Transaksi.kasir),
+        )
+        .where(Transaksi.id == transaksi_id)
+    )
+    trx = res.scalars().first()
+    if not trx:
+        raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+    return trx
+
+
 @router.post("", response_model=TransaksiOut)
 @router.post("/", response_model=TransaksiOut, include_in_schema=False)
 async def create_transaksi(
@@ -72,11 +180,15 @@ async def create_transaksi(
 ):
     """
     Input transaksi POS baru oleh kasir / admin:
+    - Mendukung metode bayar cash, qris (statis), dan debit (kartu EDC konfirmasi).
+    - Mendukung nomor_meja, diskon, catatan_pesanan, dan penautan pesanan_meja_id (dari QR self-order).
     - Karyawan wajib memiliki shift berjalan dengan area_kerja='kasir' serta sudah absen masuk (dan belum pulang).
-    - Admin tetap dapat melakukan transaksi langsung (dengan fallback shift kasir jika tidak diisi).
     """
     now = now_local()
     today = now.date()
+
+    if not data.details:
+        raise HTTPException(status_code=400, detail="Daftar menu transaksi tidak boleh kosong")
 
     # 1. Cek shift aktif
     shift = None
@@ -116,7 +228,6 @@ async def create_transaksi(
                 detail="Akses ditolak: Anda sudah melakukan Absen Pulang pada shift ini."
             )
     elif current_user.role == "karyawan":
-        # Karyawan tidak boleh membuat POS saat off-shift / belum absen / bukan area kasir
         shift = await require_on_duty_karyawan(
             db, current_user, now, allowed_areas=["kasir"]
         )
@@ -168,13 +279,31 @@ async def create_transaksi(
             detail="Transaksi terkunci untuk shift ini (opname akhir_shift selesai / shift selesai)."
         )
 
-    # 5. Generate nomor transaksi unik (TRX-YYYYMMDD-XXXX)
+    # 2. Validasi pesanan meja jika ditautkan
+    pesanan_meja_obj: Optional[PesananMeja] = None
+    if data.pesanan_meja_id:
+        pesanan_meja_obj = await db.get(PesananMeja, data.pesanan_meja_id)
+        if not pesanan_meja_obj:
+            raise HTTPException(status_code=404, detail="Pesanan meja tidak ditemukan")
+        if pesanan_meja_obj.status == "dibayar":
+            raise HTTPException(status_code=409, detail="Pesanan meja ini sudah dibayar sebelumnya")
+        if pesanan_meja_obj.status == "dibatalkan":
+            raise HTTPException(status_code=400, detail="Pesanan meja ini sudah dibatalkan")
+
+    resolved_nomor_meja = (data.nomor_meja or "").strip() or (
+        pesanan_meja_obj.nomor_meja if pesanan_meja_obj else None
+    )
+    resolved_catatan = (data.catatan_pesanan or "").strip() or (
+        pesanan_meja_obj.catatan if pesanan_meja_obj else None
+    )
+
+    # 3. Generate nomor transaksi unik (TRX-YYYYMMDD-XXXX)
     date_str = now_local().strftime("%Y%m%d")
     random_code = str(uuid.uuid4().hex[:6]).upper()
     nomor_trx = f"TRX-{date_str}-{random_code}"
 
-    # 6. Hitung detail & total
-    total_harga = Decimal("0")
+    # 4. Hitung detail, subtotal, diskon & total akhir
+    subtotal_harga = Decimal("0")
     details_to_add = []
     kds_items = []
 
@@ -183,8 +312,10 @@ async def create_transaksi(
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Menu ID {item.menu_id} tidak ditemukan")
 
-        subtotal = menu_item.harga * item.qty
-        total_harga += subtotal
+        addon_extra = hitung_tambahan_addon(item.catatan)
+        harga_satuan_eff = (Decimal(str(menu_item.harga)) + addon_extra).quantize(Decimal("0.01"))
+        subtotal = (harga_satuan_eff * item.qty).quantize(Decimal("0.01"))
+        subtotal_harga += subtotal
 
         hpp_satuan = await hitung_hpp_satuan(db, item.menu_id)
 
@@ -193,7 +324,7 @@ async def create_transaksi(
             id=detail_id,
             menu_id=item.menu_id,
             qty=item.qty,
-            harga_satuan=menu_item.harga,
+            harga_satuan=harga_satuan_eff,
             hpp_satuan=hpp_satuan,
             catatan=item.catatan,
             subtotal=subtotal,
@@ -213,13 +344,21 @@ async def create_transaksi(
                 "area_produksi": kat.area_produksi
             })
 
-    # Validasi pembayaran cash vs qris
+    diskon = Decimal(str(data.diskon or 0)).quantize(Decimal("0.01"))
+    if diskon < 0:
+        raise HTTPException(status_code=400, detail="Diskon tidak boleh negatif")
+    if diskon > subtotal_harga:
+        raise HTTPException(status_code=400, detail="Diskon tidak boleh melebihi subtotal pesanan")
+
+    total_harga = (subtotal_harga - diskon).quantize(Decimal("0.01"))
+
+    # 5. Validasi pembayaran cash vs qris vs debit
     kembalian = None
     uang_diterima = data.uang_diterima
     if data.metode_bayar == "cash":
-        if not uang_diterima or uang_diterima < total_harga:
+        if uang_diterima is None or uang_diterima < total_harga:
             raise HTTPException(status_code=400, detail="Uang diterima kurang dari total harga")
-        kembalian = uang_diterima - total_harga
+        kembalian = (uang_diterima - total_harga).quantize(Decimal("0.01"))
     elif data.metode_bayar == "qris":
         # QRIS statis cafe: bukti foto opsional, kasir memvalidasi dana sudah masuk
         if data.foto_bukti_qris_id:
@@ -228,22 +367,40 @@ async def create_transaksi(
             )
         if uang_diterima is not None and uang_diterima < total_harga:
             raise HTTPException(status_code=400, detail="Nominal konfirmasi QRIS kurang dari total harga")
-        uang_diterima = uang_diterima or total_harga
+        uang_diterima = uang_diterima if uang_diterima is not None else total_harga
+        kembalian = Decimal("0.00")
+    elif data.metode_bayar == "debit":
+        # Kartu Debit EDC: konsep sama seperti QRIS statis — konfirmasi pembayaran di aplikasi
+        if uang_diterima is not None and uang_diterima < total_harga:
+            raise HTTPException(status_code=400, detail="Nominal konfirmasi Debit kurang dari total harga")
+        uang_diterima = uang_diterima if uang_diterima is not None else total_harga
+        kembalian = Decimal("0.00")
 
     new_trx = Transaksi(
         jadwal_shift_id=shift.id,
         kasir_id=current_user.id,
         nomor_transaksi=nomor_trx,
+        nomor_meja=resolved_nomor_meja,
         metode_bayar=data.metode_bayar,
+        subtotal_harga=subtotal_harga.quantize(Decimal("0.01")),
+        diskon=diskon,
         total_harga=total_harga,
         uang_diterima=uang_diterima,
         kembalian=kembalian,
+        catatan_pesanan=resolved_catatan,
+        pesanan_meja_id=pesanan_meja_obj.id if pesanan_meja_obj else None,
         foto_bukti_qris_id=data.foto_bukti_qris_id,
         status="selesai",
         details=details_to_add
     )
 
     db.add(new_trx)
+    await db.flush()
+
+    if pesanan_meja_obj:
+        pesanan_meja_obj.status = "dibayar"
+        pesanan_meja_obj.transaksi_id = new_trx.id
+
     await db.commit()
     await db.refresh(new_trx)
 
@@ -259,7 +416,7 @@ async def create_transaksi(
             )
         )
 
-    # Broadcast KDS Realtime Event
+    # Broadcast Checker / KDS Realtime Event
     waktu_iso = (new_trx.waktu_transaksi or now).isoformat()
     created_iso = (new_trx.created_at or now).isoformat()
     for kds in kds_items:
@@ -269,6 +426,8 @@ async def create_transaksi(
             "detail_id": kds["detail_id"],
             "transaksi_id": new_trx.id,
             "nomor_transaksi": new_trx.nomor_transaksi,
+            "nomor_meja": new_trx.nomor_meja or "",
+            "catatan_pesanan": new_trx.catatan_pesanan,
             "menu_id": kds["menu_id"],
             "kode_menu": kds["kode_menu"],
             "nama_menu": kds["nama_menu"],
@@ -282,6 +441,17 @@ async def create_transaksi(
         await kds_manager.broadcast_order(kds["area_produksi"], message)
         await kds_manager.broadcast_order("all", message)
 
+    if pesanan_meja_obj:
+        paid_msg = {
+            "event": "table_order_paid",
+            "pesanan_meja_id": pesanan_meja_obj.id,
+            "nomor_pesanan": pesanan_meja_obj.nomor_pesanan,
+            "nomor_meja": pesanan_meja_obj.nomor_meja,
+            "transaksi_id": new_trx.id,
+        }
+        await kds_manager.broadcast_order("kasir", paid_msg)
+        await kds_manager.broadcast_order("all", paid_msg)
+
     res = await db.execute(
         select(Transaksi)
         .options(
@@ -292,6 +462,7 @@ async def create_transaksi(
         .where(Transaksi.id == new_trx.id)
     )
     return res.scalar_one()
+
 
 @router.put("/{transaksi_id}/cancel", response_model=TransaksiOut)
 @router.post("/{transaksi_id}/void", response_model=TransaksiOut)
@@ -362,77 +533,3 @@ async def cancel_transaksi(
         await kds_manager.broadcast_order("all", cancel_msg)
 
     return cancelled_trx
-
-@router.get("/shift-aktif/laporan", response_model=ActiveShiftSummaryOut)
-async def get_active_shift_report(
-    jadwal_shift_id: Optional[str] = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: Karyawan = Depends(get_current_user)
-):
-    """
-    LAPORAN SHIFT AKTIF KARYAWAN:
-    Read-only query on-demand dari tabel transaksi & detail WHERE jadwal_shift_id = shift aktif
-    untuk sanity check mandiri kasir sebelum submit opname akhir shift.
-    """
-    now = now_local()
-    if jadwal_shift_id:
-        shift = await db.get(JadwalShift, jadwal_shift_id)
-        if not shift:
-            raise HTTPException(status_code=404, detail="Jadwal shift tidak ditemukan")
-        active_shift = await get_shift_berjalan(db, shift.karyawan_id, now)
-        if not active_shift or shift.id != active_shift.id:
-            raise HTTPException(
-                status_code=400,
-                detail="Laporan shift aktif hanya untuk shift yang sedang berjalan"
-            )
-    else:
-        shift = await get_shift_berjalan(db, current_user.id, now)
-        if not shift:
-            raise HTTPException(
-                status_code=404,
-                detail="Tidak ada jadwal shift yang sedang berjalan"
-            )
-        jadwal_shift_id = shift.id
-
-    if shift.karyawan_id != current_user.id and current_user.role == "karyawan":
-        raise HTTPException(
-            status_code=403,
-            detail="Tidak dapat melihat laporan shift milik karyawan lain."
-        )
-
-    # Ambil transaksi berstatus selesai pada shift ini
-    result = await db.execute(
-        select(Transaksi).where(
-            and_(
-                Transaksi.jadwal_shift_id == jadwal_shift_id,
-                Transaksi.status == "selesai"
-            )
-        )
-    )
-    transactions = result.scalars().all()
-
-    total_trx = len(transactions)
-    total_penjualan = Decimal("0")
-    total_cash = Decimal("0")
-    total_qris = Decimal("0")
-
-    for t in transactions:
-        total_penjualan += t.total_harga
-        if t.metode_bayar == "cash":
-            total_cash += t.total_harga
-        elif t.metode_bayar == "qris":
-            total_qris += t.total_harga
-
-    is_locked = await is_transaksi_locked(db, jadwal_shift_id)
-
-    return ActiveShiftSummaryOut(
-        jadwal_shift_id=shift.id,
-        karyawan_id=shift.karyawan_id,
-        tanggal=shift.tanggal.isoformat(),
-        shift=shift.shift,
-        total_transaksi=total_trx,
-        total_penjualan=total_penjualan,
-        total_cash=total_cash,
-        total_qris=total_qris,
-        shift_locked_by_opname=is_locked
-    )

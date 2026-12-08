@@ -40,6 +40,37 @@ Future<BarangMasukRekapResponse?> fetchBarangMasukRekap({
   return null;
 }
 
+/// Shared helper untuk mengambil Riwayat Barang Keluar dari GET /stok/barang-keluar.
+Future<BarangKeluarRekapResponse?> fetchBarangKeluarRekap({
+  required Map<String, String> headers,
+  String? tanggalMulai,
+  String? tanggalSelesai,
+  String? titikTujuan,
+}) async {
+  final qp = <String, String>{};
+  if (tanggalMulai != null && tanggalMulai.isNotEmpty) {
+    qp['tanggal_mulai'] = tanggalMulai;
+  }
+  if (tanggalSelesai != null && tanggalSelesai.isNotEmpty) {
+    qp['tanggal_selesai'] = tanggalSelesai;
+  }
+  if (titikTujuan != null && titikTujuan.isNotEmpty && titikTujuan != 'semua') {
+    qp['titik_tujuan'] = titikTujuan;
+  }
+  final uri = Uri.parse(ApiEndpoints.barangKeluar).replace(
+    queryParameters: qp.isEmpty ? null : qp,
+  );
+  final res =
+      await http.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+  if (res.statusCode == 200) {
+    final decoded = json.decode(res.body);
+    if (decoded is Map<String, dynamic>) {
+      return BarangKeluarRekapResponse.fromJson(decoded);
+    }
+  }
+  return null;
+}
+
 /// Provider Stok Gudang (terhubung langsung ke API backend).
 class StokGudangProvider with ChangeNotifier {
   static const bool useMock = false;
@@ -49,8 +80,10 @@ class StokGudangProvider with ChangeNotifier {
 
   List<StokGudang> _semua = [];
   BarangMasukRekapResponse? _rekapMasuk;
+  BarangKeluarRekapResponse? _rekapKeluar;
   bool _isLoading = false;
   bool _isLoadingRekap = false;
+  bool _isLoadingRekapKeluar = false;
   bool _isSubmitting = false;
   String _errorMessage = '';
   String _query = '';
@@ -59,11 +92,13 @@ class StokGudangProvider with ChangeNotifier {
 
   bool get isLoading => _isLoading;
   bool get isLoadingRekap => _isLoadingRekap;
+  bool get isLoadingRekapKeluar => _isLoadingRekapKeluar;
   bool get isSubmitting => _isSubmitting;
   String get errorMessage => _errorMessage;
   String get areaFilter => _areaFilter;
   bool get hanyaMenipis => _hanyaMenipis;
   BarangMasukRekapResponse? get rekapMasuk => _rekapMasuk;
+  BarangKeluarRekapResponse? get rekapKeluar => _rekapKeluar;
   int get jumlahMenipis => _semua.where((s) => s.menipis).length;
   bool get hasPricingData => _semua.any((s) => s.hasPricing);
   double get totalNilaiGudang => items.fold(
@@ -143,6 +178,39 @@ class StokGudangProvider with ChangeNotifier {
     }
   }
 
+  Future<void> loadRekapKeluar({
+    String? tanggalMulai,
+    String? tanggalSelesai,
+    String? titikTujuan,
+  }) async {
+    _isLoadingRekapKeluar = true;
+    notifyListeners();
+    try {
+      if (useMock) {
+        await Future.delayed(const Duration(milliseconds: 250));
+        _rekapKeluar = const BarangKeluarRekapResponse(
+          totalTransaksi: 0,
+          totalItemKeluar: 0,
+          totalNilaiKeluar: 0,
+          totalNilaiEksternal: 0,
+          items: [],
+        );
+      } else {
+        _rekapKeluar = await fetchBarangKeluarRekap(
+          headers: _headers,
+          tanggalMulai: tanggalMulai,
+          tanggalSelesai: tanggalSelesai,
+          titikTujuan: titikTujuan,
+        );
+      }
+    } catch (_) {
+      // Keep previous data or empty state cleanly
+    } finally {
+      _isLoadingRekapKeluar = false;
+      notifyListeners();
+    }
+  }
+
   void setQuery(String value) {
     _query = value;
     notifyListeners();
@@ -186,17 +254,23 @@ class StokGudangProvider with ChangeNotifier {
     return null;
   }
 
-  /// Submit Barang Keluar (gudang -> bar/kitchen). Hanya mengurangi stok gudang.
-  /// Stok bar/kitchen TIDAK ditambah di sini, diperbarui lewat opname.
+  /// Submit Barang Keluar (gudang -> bar/kitchen/eksternal).
   Future<bool> submitBarangKeluar({
     required TitikStok titik,
     required List<BarangKeluarItem> items,
+    String? tujuanEksternal,
+    String? catatan,
   }) async {
     _isSubmitting = true;
     _errorMessage = '';
     notifyListeners();
     try {
-      final ok = await _postBarangKeluar(titik, items);
+      final ok = await _postBarangKeluar(
+        titik,
+        items,
+        tujuanEksternal: tujuanEksternal,
+        catatan: catatan,
+      );
       if (ok) await loadData();
       return ok;
     } catch (e) {
@@ -360,7 +434,12 @@ class StokGudangProvider with ChangeNotifier {
     return res.statusCode == 200 || res.statusCode == 201;
   }
 
-  Future<bool> _postBarangKeluar(TitikStok titik, List<BarangKeluarItem> items) async {
+  Future<bool> _postBarangKeluar(
+    TitikStok titik,
+    List<BarangKeluarItem> items, {
+    String? tujuanEksternal,
+    String? catatan,
+  }) async {
     if (useMock) {
       await Future.delayed(const Duration(milliseconds: 700));
       return true;
@@ -370,10 +449,13 @@ class StokGudangProvider with ChangeNotifier {
       headers: _headers,
       body: json.encode({
         'titik_tujuan': titik.apiValue,
-        'items': items.map((e) => {
-          'bahan_id': e.bahan.id,
-          'jumlah': e.jumlah,
-        }).toList(),
+        if (titik == TitikStok.eksternal &&
+            tujuanEksternal != null &&
+            tujuanEksternal.trim().isNotEmpty)
+          'tujuan_eksternal': tujuanEksternal.trim(),
+        if (catatan != null && catatan.trim().isNotEmpty)
+          'catatan': catatan.trim(),
+        'items': items.map((e) => e.toJson()).toList(),
       }),
     );
     if (res.statusCode == 200 || res.statusCode == 201) {

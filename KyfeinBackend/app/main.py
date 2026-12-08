@@ -1,11 +1,12 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.exc import IntegrityError
 from contextlib import asynccontextmanager
 
 from app.core.config import settings
 from app.api.v1.router import api_router
+from app.api.v1.endpoints.pesanan_meja import CUSTOMER_ORDER_HTML
 
 from app.core.firebase_config import init_firebase
 
@@ -53,8 +54,15 @@ async def root():
         "app": settings.PROJECT_NAME,
         "status": "online",
         "docs": "/docs",
-        "api_v1": settings.API_V1_STR
+        "api_v1": settings.API_V1_STR,
+        "table_order": "/order",
     }
+
+
+@app.get("/order", response_class=HTMLResponse)
+@app.get("/order/", response_class=HTMLResponse, include_in_schema=False)
+async def public_table_order_page():
+    return HTMLResponse(content=CUSTOMER_ORDER_HTML)
 
 if __name__ == "__main__":
     import uvicorn

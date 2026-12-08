@@ -42,20 +42,52 @@ class StokOpnameOut(BaseModel):
 
 class BarangKeluarItemInput(BaseModel):
     bahan_id: str = Field(min_length=1)
-    jumlah: Decimal = Field(gt=0)
+    jumlah: Optional[Decimal] = Field(None, ge=0)
+    jumlah_kemasan_besar: int = Field(0, ge=0)
+    jumlah_satuan_kecil: Decimal = Field(Decimal("0"), ge=0)
 
 class BarangKeluarCreate(BaseModel):
-    titik_tujuan: Literal['bar', 'kitchen']
+    titik_tujuan: Literal['bar', 'kitchen', 'eksternal']
+    tujuan_eksternal: Optional[str] = Field(None, max_length=150)
+    catatan: Optional[str] = None
     items: List[BarangKeluarItemInput]
 
-class BarangKeluarOut(BaseModel):
+class BarangKeluarDetailOut(BaseModel):
     id: str
-    titik_tujuan: Literal['bar', 'kitchen']
-    karyawan_id: str
-    waktu: datetime
+    bahan_id: str
+    nama_bahan: Optional[str] = None
+    satuan: Optional[str] = None
+    isi_per_kemasan: Decimal = Decimal("0")
+    jumlah_kemasan_besar: int = 0
+    jumlah_satuan_kecil: Decimal = Decimal("0")
+    jumlah: Decimal
+    harga_satuan: Decimal = Decimal("0")
+    subtotal_nilai: Decimal = Decimal("0")
 
     class Config:
         from_attributes = True
+
+class BarangKeluarOut(BaseModel):
+    id: str
+    titik_tujuan: Literal['bar', 'kitchen', 'eksternal']
+    tujuan_eksternal: Optional[str] = None
+    catatan: Optional[str] = None
+    nilai_keluar: Decimal = Decimal("0")
+    karyawan_id: str
+    nama_karyawan: Optional[str] = None
+    waktu: datetime
+    details: List[BarangKeluarDetailOut] = []
+
+    class Config:
+        from_attributes = True
+
+
+class BarangKeluarRekapResponse(BaseModel):
+    total_transaksi: int = 0
+    total_item_keluar: int = 0
+    total_nilai_keluar: Decimal = Decimal("0")
+    total_nilai_eksternal: Decimal = Decimal("0")
+    items: List[BarangKeluarOut] = []
 
 # Barang Masuk
 class BarangMasukItemInput(BaseModel):

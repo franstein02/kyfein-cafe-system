@@ -10,10 +10,15 @@ class Transaksi(Base):
     jadwal_shift_id = Column(String(36), ForeignKey("jadwal_shift.id", ondelete="RESTRICT"), nullable=False)
     kasir_id = Column(String(36), ForeignKey("karyawan.id", ondelete="RESTRICT"), nullable=False)
     nomor_transaksi = Column(String(30), nullable=False, unique=True)
-    metode_bayar = Column(SQLEnum('cash', 'qris', name='enum_metode_bayar'), nullable=False)
+    nomor_meja = Column(String(20), nullable=True)
+    metode_bayar = Column(SQLEnum('cash', 'qris', 'debit', name='enum_metode_bayar'), nullable=False)
+    subtotal_harga = Column(Numeric(14, 2), nullable=False, default=0)
+    diskon = Column(Numeric(14, 2), nullable=False, default=0)
     total_harga = Column(Numeric(14, 2), nullable=False, default=0)
     uang_diterima = Column(Numeric(14, 2), nullable=True)
     kembalian = Column(Numeric(14, 2), nullable=True)
+    catatan_pesanan = Column(Text, nullable=True)
+    pesanan_meja_id = Column(String(36), nullable=True)
     foto_bukti_qris_id = Column(String(36), ForeignKey("foto.id", ondelete="SET NULL"), nullable=True)
     status = Column(SQLEnum('selesai', 'dibatalkan', name='enum_status_transaksi'), nullable=False, default='selesai')
     waktu_transaksi = Column(DateTime, nullable=False, default=now_local)
@@ -73,3 +78,13 @@ class TransaksiDetail(Base):
     def waktu_transaksi(self):
         t = self.__dict__.get("transaksi")
         return t.waktu_transaksi if t else None
+
+    @property
+    def nomor_meja(self) -> str:
+        t = self.__dict__.get("transaksi")
+        return (t.nomor_meja or "") if t else ""
+
+    @property
+    def catatan_pesanan(self):
+        t = self.__dict__.get("transaksi")
+        return t.catatan_pesanan if t else None

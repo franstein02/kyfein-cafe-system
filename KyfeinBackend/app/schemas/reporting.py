@@ -76,7 +76,7 @@ class PengeluaranOut(BaseModel):
     kategori_id: Optional[str] = None
     nama_pengeluaran: Optional[str] = None
     nama_kategori: Optional[str] = None
-    tipe: Literal['bulanan', 'mendadak', 'belanja_bahan']
+    tipe: Literal['bulanan', 'mendadak', 'belanja_bahan', 'internal']
     nominal: Decimal
     bulan: Optional[date] = None
     tanggal: Optional[date] = None
@@ -85,7 +85,7 @@ class PengeluaranOut(BaseModel):
     jumlah_hari_bulan: Optional[int] = None
     dicatat_oleh: Optional[str] = None
     created_at: datetime
-    sumber: Literal['operasional', 'barang_masuk'] = 'operasional'
+    sumber: Literal['operasional', 'barang_masuk', 'pengeluaran_internal'] = 'operasional'
     jumlah_item: Optional[int] = None
     editable: bool = True
 
@@ -95,14 +95,21 @@ class PengeluaranOut(BaseModel):
 class DailyProfitReportOut(BaseModel):
     tanggal: str
     jumlah_transaksi: int = 0
+    total_item_terjual: int = 0
+    total_minuman_terjual: int = 0
+    total_makanan_terjual: int = 0
+    total_diskon: Decimal = Decimal("0.00")
     total_penjualan: Decimal
     total_hpp_teoritis: Decimal
     laba_kotor: Decimal = Decimal("0.00")
     pengeluaran_bulanan_pro_rata: Decimal
     pengeluaran_mendadak: Decimal
+    pengeluaran_internal: Decimal = Decimal("0.00")
     total_operasional: Decimal = Decimal("0.00")
     net_profit_harian: Decimal
     total_belanja_barang_masuk: Decimal = Decimal("0.00")
+    total_barang_keluar_eksternal: Decimal = Decimal("0.00")
+    total_belanja_barang_masuk_bersih: Decimal = Decimal("0.00")
     total_pengeluaran_kas: Decimal = Decimal("0.00")
     arus_kas_bersih: Decimal = Decimal("0.00")
     nilai_aset_stok_saat_ini: Decimal = Decimal("0.00")
@@ -114,20 +121,28 @@ class PeriodProfitReportOut(BaseModel):
     periode_selesai: date
     jumlah_transaksi: int = 0
     jumlah_transaksi_dibatalkan: int = 0
+    total_item_terjual: int = 0
+    total_minuman_terjual: int = 0
+    total_makanan_terjual: int = 0
+    total_diskon: Decimal = Decimal("0.00")
     total_cash: Decimal = Decimal("0.00")
     total_qris: Decimal = Decimal("0.00")
+    total_debit: Decimal = Decimal("0.00")
     total_penjualan: Decimal
     total_hpp_teoritis: Decimal
     laba_kotor: Decimal = Decimal("0.00")
     gross_margin_persen: Decimal = Decimal("0.00")
     pengeluaran_bulanan_pro_rata: Decimal
     pengeluaran_mendadak: Decimal
+    pengeluaran_internal: Decimal = Decimal("0.00")
     total_operasional: Decimal = Decimal("0.00")
     net_profit: Decimal
     net_margin_persen: Decimal = Decimal("0.00")
     menu_tanpa_resep: List[str] = []
     # Arus Kas Riil & Valuasi Persediaan Stok Multi-Bulan
     total_belanja_barang_masuk: Decimal = Decimal("0.00")
+    total_barang_keluar_eksternal: Decimal = Decimal("0.00")
+    total_belanja_barang_masuk_bersih: Decimal = Decimal("0.00")
     total_pengeluaran_kas: Decimal = Decimal("0.00")
     arus_kas_bersih: Decimal = Decimal("0.00")
     nilai_aset_stok_gudang: Decimal = Decimal("0.00")
@@ -136,6 +151,7 @@ class PeriodProfitReportOut(BaseModel):
     # Ringkasan Stok Periode
     jumlah_barang_masuk: int = 0
     jumlah_barang_keluar: int = 0
+    jumlah_barang_keluar_eksternal: int = 0
     jumlah_sesi_opname: int = 0
     jumlah_stok_menipis: int = 0
     # Ringkasan Absensi Periode
@@ -162,6 +178,9 @@ class PengeluaranBreakdownOut(BaseModel):
     periode_mulai: date
     periode_selesai: date
     total_pengeluaran: Decimal
+    total_pengeluaran_internal: Decimal = Decimal("0.00")
+    total_belanja_bahan_bruto: Decimal = Decimal("0.00")
+    total_barang_keluar_eksternal: Decimal = Decimal("0.00")
     total_belanja_bahan: Decimal = Decimal("0.00")
     total_semua_pengeluaran: Decimal = Decimal("0.00")
     breakdown: List[KategoriBreakdownItem]
@@ -282,18 +301,26 @@ class DashboardOverviewOut(BaseModel):
     laba_kotor: Decimal = Decimal("0.00")
     pengeluaran_bulanan_pro_rata: Decimal = Decimal("0.00")
     pengeluaran_mendadak: Decimal = Decimal("0.00")
+    pengeluaran_internal: Decimal = Decimal("0.00")
     total_pengeluaran: Decimal = Decimal("0.00")
     net_profit: Decimal = Decimal("0.00")
     margin_profit_persen: float = 0.0
     total_belanja_barang_masuk: Decimal = Decimal("0.00")
+    total_barang_keluar_eksternal: Decimal = Decimal("0.00")
+    total_belanja_barang_masuk_bersih: Decimal = Decimal("0.00")
     total_pengeluaran_kas: Decimal = Decimal("0.00")
     arus_kas_bersih: Decimal = Decimal("0.00")
     nilai_aset_stok_saat_ini: Decimal = Decimal("0.00")
     jumlah_transaksi: int = 0
     jumlah_transaksi_dibatalkan: int = 0
+    total_item_terjual: int = 0
+    total_minuman_terjual: int = 0
+    total_makanan_terjual: int = 0
+    total_diskon: Decimal = Decimal("0.00")
     rata_rata_transaksi: Decimal = Decimal("0.00")
     total_cash: Decimal = Decimal("0.00")
     total_qris: Decimal = Decimal("0.00")
+    total_debit: Decimal = Decimal("0.00")
     perubahan_penjualan_persen: Optional[float] = None
     grafik_penjualan: List[SalesChartPoint] = []
     ringkasan_disiplin_total_hadir: int = 0

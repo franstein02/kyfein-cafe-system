@@ -703,7 +703,7 @@ class _TabAuditView extends StatelessWidget {
                           const Text('Ringkasan Audit Bahan & Ekspektasi BOM',
                               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                           Text(
-                            '${summary.totalTransaksi} Transaksi POS Selesai • ${summary.totalItemTerjual} Cup/Porsi Terjual',
+                            '${summary.totalTransaksi} Transaksi POS Selesai • ${summary.totalItemTerjual} Item Terjual',
                             style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                           ),
                         ],

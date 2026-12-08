@@ -638,20 +638,26 @@ async def test_pengeluaran_bulanan_pro_rata_harian_field(client, sample_data):
         )
     ).json()
 
+    import calendar
+    today = sample_data["today"]
+    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    cur_month_str = f"{today.year}-{today.month:02d}"
+    sample_day_str = today.isoformat()
+
     p_listrik = await client.post(
         "/api/v1/reporting/pengeluaran",
         headers=headers_admin,
         json={
             "kategori_id": kat_listrik["id"],
             "tipe": "bulanan",
-            "nominal": 300000,
-            "bulan": "2026-11",
-            "keterangan": "Listrik November",
+            "nominal": 10000 * days_in_month,
+            "bulan": cur_month_str,
+            "keterangan": "Listrik Bulan Berjalan",
         },
     )
     assert p_listrik.status_code == 200
     assert Decimal(str(p_listrik.json()["pro_rata_harian"])) == Decimal("10000.00")
-    assert p_listrik.json()["jumlah_hari_bulan"] == 30
+    assert p_listrik.json()["jumlah_hari_bulan"] == days_in_month
 
     p_air = await client.post(
         "/api/v1/reporting/pengeluaran",
@@ -659,17 +665,17 @@ async def test_pengeluaran_bulanan_pro_rata_harian_field(client, sample_data):
         json={
             "kategori_id": kat_air["id"],
             "tipe": "bulanan",
-            "nominal": 150000,
-            "bulan": "2026-11",
-            "keterangan": "Air November",
+            "nominal": 5000 * days_in_month,
+            "bulan": cur_month_str,
+            "keterangan": "Air Bulan Berjalan",
         },
     )
     assert p_air.status_code == 200
     assert Decimal(str(p_air.json()["pro_rata_harian"])) == Decimal("5000.00")
-    assert p_air.json()["jumlah_hari_bulan"] == 30
+    assert p_air.json()["jumlah_hari_bulan"] == days_in_month
 
     profit_harian = await client.get(
-        "/api/v1/reporting/profit-harian?tanggal=2026-11-18",
+        f"/api/v1/reporting/profit-harian?tanggal={sample_day_str}",
         headers=headers_admin,
     )
     assert profit_harian.status_code == 200
@@ -678,7 +684,7 @@ async def test_pengeluaran_bulanan_pro_rata_harian_field(client, sample_data):
     assert Decimal(str(ph["net_profit_harian"])) == Decimal("-15000.00")
 
     breakdown = await client.get(
-        "/api/v1/reporting/pengeluaran/breakdown?filter=harian&tanggal=2026-11-18",
+        f"/api/v1/reporting/pengeluaran/breakdown?filter=harian&tanggal={sample_day_str}",
         headers=headers_admin,
     )
     assert breakdown.status_code == 200

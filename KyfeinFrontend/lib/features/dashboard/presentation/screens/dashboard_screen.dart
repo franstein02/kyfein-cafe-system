@@ -10,6 +10,7 @@ import '../../../auth/providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../../pos/presentation/screens/pos_screen.dart';
 import '../../../pos/presentation/screens/transaksi_screen.dart';
+import '../../../pos/presentation/screens/qr_meja_screen.dart';
 import '../../../master_data/presentation/screens/master_data_screen.dart';
 import '../../../../core/services/firebase_messaging_service.dart';
 import '../../../../core/widgets/page_refresh_scope.dart';
@@ -21,6 +22,7 @@ import '../../../stok/presentation/screens/stok_opname_hub_screen.dart';
 import '../../../stok/presentation/widgets/opname_launcher.dart';
 import '../../../stok/providers/stok_models.dart';
 import '../../../reporting/presentation/screens/reporting_screen.dart';
+import '../../../reporting/presentation/screens/pengeluaran_internal_screen.dart';
 import '../../../kds/presentation/screens/kds_screen.dart';
 import '../widgets/admin_analytics_widgets.dart';
 
@@ -142,9 +144,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             _NavSubItem(
               id: 'pos_kds',
-              icon: Icons.tv_rounded,
-              label: 'Layar Pesanan KDS',
-              pageBuilder: (_) => const KdsScreen(areaProduksi: 'all'),
+              icon: Icons.soup_kitchen_rounded,
+              label: 'Checker Kitchen',
+              pageBuilder: (_) => const KdsScreen(areaProduksi: 'kitchen'),
+            ),
+            _NavSubItem(
+              id: 'pos_qr_meja',
+              icon: Icons.qr_code_2_rounded,
+              label: 'QR Menu Meja',
+              pageBuilder: (_) => const QrMejaScreen(),
             ),
           ],
         ),
@@ -343,6 +351,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             _NavSubItem(
+              id: 'rep_pengeluaran_internal',
+              icon: Icons.coffee_maker_rounded,
+              label: 'Pengeluaran Internal',
+              pageBuilder: (_) => const PengeluaranInternalScreen(),
+            ),
+            _NavSubItem(
               id: 'rep_kategori_biaya',
               icon: Icons.category_rounded,
               label: 'Kategori Biaya',
@@ -376,6 +390,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 requiresOnDuty: true,
                 pageBuilder: (_) => const TransaksiScreen(),
               ),
+              _NavSubItem(
+                id: 'pos_checker_kasir',
+                icon: Icons.soup_kitchen_rounded,
+                label: 'Checker Kitchen',
+                requiresOnDuty: true,
+                pageBuilder: (_) => const KdsScreen(
+                  key: ValueKey('checker_kasir'),
+                  areaProduksi: 'kitchen',
+                ),
+              ),
+              _NavSubItem(
+                id: 'pos_qr_meja',
+                icon: Icons.qr_code_2_rounded,
+                label: 'QR Menu Meja',
+                requiresOnDuty: true,
+                pageBuilder: (_) => const QrMejaScreen(),
+              ),
             ],
           ),
           _NavItem(
@@ -408,7 +439,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _NavItem(
             id: 'kds_kitchen',
             icon: Icons.soup_kitchen_rounded,
-            label: 'Layar Pesanan KDS',
+            label: 'Checker Kitchen',
             requiresOnDuty: true,
             pageBuilder: (_) => const KdsScreen(
               key: ValueKey('kds_kitchen'),
@@ -466,12 +497,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (effectiveArea == 'bar') ...[
           _NavItem(
             id: 'kds_bar',
-            icon: Icons.local_cafe_rounded,
-            label: 'Layar Pesanan KDS (Bar)',
+            icon: Icons.soup_kitchen_rounded,
+            label: 'Checker Kitchen',
             requiresOnDuty: true,
             pageBuilder: (_) => const KdsScreen(
               key: ValueKey('kds_bar'),
-              areaProduksi: 'bar',
+              areaProduksi: 'kitchen',
             ),
           ),
           _NavItem(
@@ -522,6 +553,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
         ],
+        _NavItem(
+          id: 'ksr_pengeluaran_internal',
+          icon: Icons.coffee_maker_rounded,
+          label: 'Pengeluaran Internal',
+          requiresOnDuty: true,
+          pageBuilder: (_) => const PengeluaranInternalScreen(),
+        ),
         _NavItem(
           id: 'kasir_jadwal_group',
           icon: Icons.calendar_today_rounded,
@@ -1808,9 +1846,9 @@ class _ProduksiFocusCard extends StatelessWidget {
                       Text(
                         isOnDuty
                             ? (isKitchen
-                                ? 'Pantau antrian masak realtime di KDS Kitchen, stok bahan dapur, serta jadwal & absensi.'
-                                : 'Pantau antrian minuman di KDS Bar, stok bahan bar, serta jadwal & absensi.')
-                            : 'KDS & stok bahan terkunci sampai Anda memiliki shift aktif dan melakukan Absen Masuk.',
+                                ? 'Pantau lembar Checker Kitchen & cetak ke printer dapur, stok bahan dapur, serta jadwal & absensi.'
+                                : 'Pantau checker pesanan bar, stok bahan bar, serta jadwal & absensi.')
+                            : 'Checker & stok bahan terkunci sampai Anda memiliki shift aktif dan melakukan Absen Masuk.',
                         style: const TextStyle(fontSize: 12.5, color: _textDim),
                       ),
                     ],
@@ -1826,10 +1864,10 @@ class _ProduksiFocusCard extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: isOnDuty ? onOpenKds : null,
                   icon: Icon(
-                    isOnDuty ? Icons.tv_rounded : Icons.lock_outline_rounded,
+                    isOnDuty ? Icons.receipt_long_rounded : Icons.lock_outline_rounded,
                     size: 17,
                   ),
-                  label: Text(isKitchen ? 'Antrian KDS Kitchen' : 'Antrian KDS Bar'),
+                  label: Text(isKitchen ? 'Checker Kitchen' : 'Checker Pesanan'),
                 ),
                 OutlinedButton.icon(
                   onPressed: isOnDuty ? onOpenStok : null,

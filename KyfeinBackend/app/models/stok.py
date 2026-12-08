@@ -55,7 +55,10 @@ class BarangKeluar(Base):
     __tablename__ = "barang_keluar"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    titik_tujuan = Column(SQLEnum('bar', 'kitchen', name='enum_titik_opname'), nullable=False)
+    titik_tujuan = Column(SQLEnum('bar', 'kitchen', 'eksternal', name='enum_titik_barang_keluar'), nullable=False)
+    tujuan_eksternal = Column(String(150), nullable=True)
+    catatan = Column(Text, nullable=True)
+    nilai_keluar = Column(Numeric(14, 2), nullable=False, default=0)
     karyawan_id = Column(String(36), ForeignKey("karyawan.id", ondelete="RESTRICT"), nullable=False)
     waktu = Column(DateTime, nullable=False, default=now_local)
     created_at = Column(DateTime, nullable=False, default=now_local)
@@ -70,6 +73,8 @@ class BarangKeluarDetail(Base):
     barang_keluar_id = Column(String(36), ForeignKey("barang_keluar.id", ondelete="CASCADE"), nullable=False)
     bahan_id = Column(String(36), ForeignKey("bahan.id", ondelete="RESTRICT"), nullable=False)
     jumlah = Column(Numeric(10, 3), nullable=False)
+    harga_satuan = Column(Numeric(14, 2), nullable=False, default=0)
+    subtotal_nilai = Column(Numeric(14, 2), nullable=False, default=0)
 
     barang_keluar = relationship("BarangKeluar", back_populates="details")
     bahan = relationship("Bahan")

@@ -1,4 +1,5 @@
-from typing import List, Dict, Optional
+from datetime import date, datetime, time
+from typing import List, Dict, Optional, Literal
 from fastapi import APIRouter, Body, Depends, Query, WebSocket, WebSocketDisconnect, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -9,7 +10,7 @@ from app.core.utils import now_local
 from app.models.karyawan import Karyawan
 from app.models.transaksi import Transaksi, TransaksiDetail
 from app.models.master_data import Menu, KategoriMenu
-from app.schemas.transaksi import TransaksiDetailOut, KdsStatusUpdate
+from app.schemas.transaksi import TransaksiDetailOut, KdsStatusUpdate, CheckerOrderOut
 from app.services.jadwal_service import require_on_duty_karyawan
 
 router = APIRouter()
@@ -20,6 +21,7 @@ class KDSConnectionManager:
         self.active_connections: Dict[str, List[WebSocket]] = {
             "kitchen": [],
             "bar": [],
+            "kasir": [],
             "all": [],
         }
 
@@ -35,7 +37,7 @@ class KDSConnectionManager:
                 self.active_connections[area_produksi].remove(websocket)
 
     async def broadcast_order(self, area_produksi: str, message: dict):
-        """Broadcast new transaction item or status update to targeted area_produksi screens"""
+        """Broadcast new transaction item, table order, or status update to targeted channels."""
         if area_produksi in self.active_connections:
             dead_connections: List[WebSocket] = []
             for connection in list(self.active_connections[area_produksi]):
@@ -53,10 +55,9 @@ kds_manager = KDSConnectionManager()
 @router.websocket("/ws/{area_produksi}")
 async def websocket_kds_endpoint(websocket: WebSocket, area_produksi: str):
     """
-    ROUTING LAYAR KDS VIA WEBSOCKET:
-    WebSocket connection endpoint grouped by area_produksi ('kitchen', 'bar', or 'all')
+    WebSocket realtime channel untuk Checker Kitchen / KDS / Kasir Pesanan Meja.
     """
-    if area_produksi not in ["kitchen", "bar", "all"]:
+    if area_produksi not in ["kitchen", "bar", "kasir", "all"]:
         await websocket.close(code=4000)
         return
 
@@ -76,8 +77,7 @@ async def get_kds_orders_by_area(
     current_user: Karyawan = Depends(get_current_user),
 ):
     """
-    ROUTING LAYAR KDS REST API:
-    Retrieve pending/in-progress (and optionally completed) orders routed by category area_produksi ('kitchen', 'bar', or 'all').
+    REST API antrian pesanan per area produksi ('kitchen', 'bar', atau 'all').
     Karyawan wajib on-duty (memiliki shift aktif dan sudah absen masuk).
     """
     if area_produksi not in ["kitchen", "bar", "all"]:
@@ -115,6 +115,157 @@ async def get_kds_orders_by_area(
     return result.scalars().all()
 
 
+@router.get("/checker", response_model=List[CheckerOrderOut])
+async def get_checker_orders(
+    area: Literal['kitchen', 'bar', 'all'] = Query('kitchen'),
+    include_selesai: bool = Query(False),
+    tanggal: Optional[date] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: Karyawan = Depends(get_current_user),
+):
+    """
+    CHECKER KITCHEN (PER TRANSAKSI / PESANAN):
+    Mengelompokkan pesanan menjadi 1 lembar checker per transaksi berisi:
+    no meja, tanggal, jam, nomor pesanan/transaksi, jumlah menu, daftar menu & catatan request.
+    Dapat diakses oleh Admin, Kasir (on-duty), dan Kitchen/Bar (on-duty).
+    """
+    await require_on_duty_karyawan(db, current_user, now_local())
+
+    statuses = ["menunggu", "diproses", "selesai"] if include_selesai else ["menunggu", "diproses"]
+    conditions = [
+        Transaksi.status == "selesai",
+        TransaksiDetail.status_item.in_(statuses),
+    ]
+    if area != "all":
+        conditions.append(KategoriMenu.area_produksi == area)
+    if tanggal is not None:
+        start_dt = datetime.combine(tanggal, time.min)
+        end_dt = datetime.combine(tanggal, time.max)
+        conditions.append(Transaksi.waktu_transaksi >= start_dt)
+        conditions.append(Transaksi.waktu_transaksi <= end_dt)
+
+    result = await db.execute(
+        select(TransaksiDetail)
+        .join(Transaksi, TransaksiDetail.transaksi_id == Transaksi.id)
+        .join(Menu, TransaksiDetail.menu_id == Menu.id)
+        .join(KategoriMenu, Menu.kategori_id == KategoriMenu.id)
+        .options(
+            selectinload(TransaksiDetail.menu).selectinload(Menu.kategori),
+            selectinload(TransaksiDetail.transaksi).selectinload(Transaksi.kasir),
+        )
+        .where(and_(*conditions))
+        .order_by(Transaksi.waktu_transaksi.desc(), TransaksiDetail.id.asc())
+    )
+    details = result.scalars().all()
+
+    grouped: Dict[str, dict] = {}
+    order_ids: List[str] = []
+    for d in details:
+        trx = d.transaksi
+        if not trx:
+            continue
+        if trx.id not in grouped:
+            order_ids.append(trx.id)
+            grouped[trx.id] = {
+                "trx": trx,
+                "items": [],
+            }
+        grouped[trx.id]["items"].append(d)
+
+    out: List[CheckerOrderOut] = []
+    for tid in order_ids:
+        trx = grouped[tid]["trx"]
+        items: List[TransaksiDetail] = grouped[tid]["items"]
+        item_statuses = {it.status_item for it in items}
+        if item_statuses == {"selesai"}:
+            st_checker = "selesai"
+        elif "diproses" in item_statuses or (
+            "selesai" in item_statuses and "menunggu" in item_statuses
+        ):
+            st_checker = "diproses"
+        else:
+            st_checker = "menunggu"
+
+        waktu = trx.waktu_transaksi or now_local()
+        out.append(
+            CheckerOrderOut(
+                transaksi_id=trx.id,
+                nomor_transaksi=trx.nomor_transaksi,
+                nomor_meja=trx.nomor_meja,
+                tanggal=waktu.strftime("%Y-%m-%d"),
+                jam=waktu.strftime("%H:%M"),
+                waktu_transaksi=waktu,
+                nama_kasir=trx.nama_kasir,
+                catatan_pesanan=trx.catatan_pesanan,
+                total_menu_qty=sum(int(it.qty or 0) for it in items),
+                status_checker=st_checker,
+                items=[TransaksiDetailOut.model_validate(it) for it in items],
+            )
+        )
+    return out
+
+
+@router.put("/checker/{transaksi_id}/status")
+async def update_checker_order_status(
+    transaksi_id: str,
+    area: Literal['kitchen', 'bar', 'all'] = Query('kitchen'),
+    payload: KdsStatusUpdate = Body(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Karyawan = Depends(get_current_user),
+):
+    """Update status semua item pada 1 lembar Checker sekaligus (menunggu -> diproses -> selesai)."""
+    await require_on_duty_karyawan(db, current_user, now_local())
+
+    q = (
+        select(TransaksiDetail)
+        .join(Menu, TransaksiDetail.menu_id == Menu.id)
+        .join(KategoriMenu, Menu.kategori_id == KategoriMenu.id)
+        .options(
+            selectinload(TransaksiDetail.menu).selectinload(Menu.kategori),
+            selectinload(TransaksiDetail.transaksi),
+        )
+        .where(TransaksiDetail.transaksi_id == transaksi_id)
+    )
+    if area != "all":
+        q = q.where(KategoriMenu.area_produksi == area)
+
+    items = (await db.execute(q)).scalars().all()
+    if not items:
+        raise HTTPException(status_code=404, detail="Item checker tidak ditemukan untuk transaksi ini")
+
+    for det in items:
+        det.status_item = payload.status_item
+    await db.commit()
+
+    for det in items:
+        item_area = det.area_produksi or "kitchen"
+        ws_msg = {
+            "event": "status_updated",
+            "id": det.id,
+            "detail_id": det.id,
+            "transaksi_id": det.transaksi_id,
+            "nomor_transaksi": det.nomor_transaksi,
+            "nomor_meja": det.nomor_meja,
+            "menu_id": det.menu_id,
+            "kode_menu": det.kode_menu,
+            "nama_menu": det.nama_menu,
+            "area_produksi": item_area,
+            "qty": det.qty,
+            "catatan": det.catatan,
+            "status_item": payload.status_item,
+        }
+        if item_area in ["kitchen", "bar"]:
+            await kds_manager.broadcast_order(item_area, ws_msg)
+        await kds_manager.broadcast_order("all", ws_msg)
+
+    return {
+        "message": "Status checker berhasil diperbarui",
+        "transaksi_id": transaksi_id,
+        "updated_count": len(items),
+        "status_item": payload.status_item,
+    }
+
+
 @router.put("/orders/detail/{detail_id}/status")
 async def update_item_status(
     detail_id: str,
@@ -124,7 +275,7 @@ async def update_item_status(
     current_user: Karyawan = Depends(get_current_user),
 ):
     """
-    Update status_item oleh staff kitchen/bar (menunggu -> diproses -> selesai).
+    Update status_item oleh staff kitchen/bar/kasir/admin (menunggu -> diproses -> selesai).
     Karyawan wajib on-duty (memiliki shift aktif dan sudah absen masuk).
     """
     active_shift = await require_on_duty_karyawan(db, current_user, now_local())
@@ -161,6 +312,7 @@ async def update_item_status(
         "detail_id": detail.id,
         "transaksi_id": detail.transaksi_id,
         "nomor_transaksi": detail.nomor_transaksi,
+        "nomor_meja": detail.nomor_meja,
         "menu_id": detail.menu_id,
         "kode_menu": detail.kode_menu,
         "nama_menu": detail.nama_menu,

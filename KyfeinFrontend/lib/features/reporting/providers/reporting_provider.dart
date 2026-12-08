@@ -10,7 +10,10 @@ export '../../stok/providers/stok_models.dart'
     show
         BarangMasukRekapDetail,
         BarangMasukRekapItem,
-        BarangMasukRekapResponse;
+        BarangMasukRekapResponse,
+        BarangKeluarRekapDetail,
+        BarangKeluarRekapItem,
+        BarangKeluarRekapResponse;
 
 class AbsensiLogItemModel {
   final String jadwalShiftId;
@@ -142,26 +145,35 @@ class ProfitReportModel {
   final String periodeSelesai;
   final int jumlahTransaksi;
   final int jumlahTransaksiDibatalkan;
+  final int totalItemTerjual;
+  final int totalMinumanTerjual;
+  final int totalMakananTerjual;
+  final double totalDiskon;
   final double totalCash;
   final double totalQris;
+  final double totalDebit;
   final double totalPenjualan;
   final double totalHppTeoritis;
   final double labaKotor;
   final double grossMarginPersen;
   final double pengeluaranBulananProRata;
   final double pengeluaranMendadak;
+  final double pengeluaranInternal;
   final double totalOperasional;
   final double netProfit;
   final double netMarginPersen;
   final List<String> menuTanpaResep;
   final int jumlahBarangMasuk;
   final double totalBelanjaBarangMasuk;
+  final double totalBarangKeluarEksternal;
+  final double totalBelanjaBarangMasukBersih;
   final double totalPengeluaranKas;
   final double arusKasBersih;
   final double nilaiAsetStokGudang;
   final double nilaiAsetStokTitik;
   final double nilaiAsetStokSaatIni;
   final int jumlahBarangKeluar;
+  final int jumlahBarangKeluarEksternal;
   final int jumlahSesiOpname;
   final int jumlahStokMenipis;
   final int totalShiftTerjadwal;
@@ -182,26 +194,35 @@ class ProfitReportModel {
     required this.periodeSelesai,
     required this.jumlahTransaksi,
     required this.jumlahTransaksiDibatalkan,
+    this.totalItemTerjual = 0,
+    this.totalMinumanTerjual = 0,
+    this.totalMakananTerjual = 0,
+    this.totalDiskon = 0.0,
     required this.totalCash,
     required this.totalQris,
+    this.totalDebit = 0.0,
     required this.totalPenjualan,
     required this.totalHppTeoritis,
     this.labaKotor = 0.0,
     this.grossMarginPersen = 0.0,
     required this.pengeluaranBulananProRata,
     required this.pengeluaranMendadak,
+    this.pengeluaranInternal = 0.0,
     this.totalOperasional = 0.0,
     required this.netProfit,
     this.netMarginPersen = 0.0,
     required this.menuTanpaResep,
     required this.jumlahBarangMasuk,
     this.totalBelanjaBarangMasuk = 0.0,
+    this.totalBarangKeluarEksternal = 0.0,
+    this.totalBelanjaBarangMasukBersih = 0.0,
     this.totalPengeluaranKas = 0.0,
     this.arusKasBersih = 0.0,
     this.nilaiAsetStokGudang = 0.0,
     this.nilaiAsetStokTitik = 0.0,
     this.nilaiAsetStokSaatIni = 0.0,
     required this.jumlahBarangKeluar,
+    this.jumlahBarangKeluarEksternal = 0,
     required this.jumlahSesiOpname,
     required this.jumlahStokMenipis,
     this.totalShiftTerjadwal = 0,
@@ -228,6 +249,8 @@ class ProfitReportModel {
             0.0;
     final mendadak =
         double.tryParse((j['pengeluaran_mendadak'] ?? 0).toString()) ?? 0.0;
+    final internal =
+        double.tryParse((j['pengeluaran_internal'] ?? 0).toString()) ?? 0.0;
     final opex = j['total_operasional'] != null
         ? (double.tryParse(j['total_operasional'].toString()) ?? (bulanan + mendadak))
         : (bulanan + mendadak);
@@ -235,16 +258,23 @@ class ProfitReportModel {
         ? (double.tryParse(j['laba_kotor'].toString()) ?? (penjualan - hpp))
         : (penjualan - hpp);
     final netPrf = double.tryParse(
-            (j['net_profit'] ?? j['net_profit_harian'] ?? (labaKtr - opex))
+            (j['net_profit'] ?? j['net_profit_harian'] ?? (labaKtr - opex - internal))
                 .toString()) ??
         0.0;
     final belanjaBm =
         double.tryParse((j['total_belanja_barang_masuk'] ?? 0).toString()) ??
             0.0;
+    final keluarEkst =
+        double.tryParse((j['total_barang_keluar_eksternal'] ?? 0).toString()) ??
+            0.0;
+    final belanjaBersih = j['total_belanja_barang_masuk_bersih'] != null
+        ? (double.tryParse(j['total_belanja_barang_masuk_bersih'].toString()) ??
+            (belanjaBm - keluarEkst).clamp(0.0, double.infinity))
+        : (belanjaBm - keluarEkst).clamp(0.0, double.infinity);
     final totalKasKeluar = j['total_pengeluaran_kas'] != null
         ? (double.tryParse(j['total_pengeluaran_kas'].toString()) ??
-            (opex + belanjaBm))
-        : (opex + belanjaBm);
+            (opex + belanjaBersih))
+        : (opex + belanjaBersih);
     final kasBersih = j['arus_kas_bersih'] != null
         ? (double.tryParse(j['arus_kas_bersih'].toString()) ??
             (penjualan - totalKasKeluar))
@@ -256,8 +286,13 @@ class ProfitReportModel {
       periodeSelesai: j['periode_selesai']?.toString() ?? tgl,
       jumlahTransaksi: int.tryParse((j['jumlah_transaksi'] ?? 0).toString()) ?? 0,
       jumlahTransaksiDibatalkan: int.tryParse((j['jumlah_transaksi_dibatalkan'] ?? 0).toString()) ?? 0,
+      totalItemTerjual: int.tryParse((j['total_item_terjual'] ?? 0).toString()) ?? 0,
+      totalMinumanTerjual: int.tryParse((j['total_minuman_terjual'] ?? 0).toString()) ?? 0,
+      totalMakananTerjual: int.tryParse((j['total_makanan_terjual'] ?? 0).toString()) ?? 0,
+      totalDiskon: double.tryParse((j['total_diskon'] ?? 0).toString()) ?? 0.0,
       totalCash: double.tryParse((j['total_cash'] ?? 0).toString()) ?? 0.0,
       totalQris: double.tryParse((j['total_qris'] ?? 0).toString()) ?? 0.0,
+      totalDebit: double.tryParse((j['total_debit'] ?? 0).toString()) ?? 0.0,
       totalPenjualan: penjualan,
       totalHppTeoritis: hpp,
       labaKotor: labaKtr,
@@ -266,6 +301,7 @@ class ProfitReportModel {
           : (penjualan > 0 ? (labaKtr / penjualan) * 100.0 : 0.0),
       pengeluaranBulananProRata: bulanan,
       pengeluaranMendadak: mendadak,
+      pengeluaranInternal: internal,
       totalOperasional: opex,
       netProfit: netPrf,
       netMarginPersen: j['net_margin_persen'] != null
@@ -274,6 +310,8 @@ class ProfitReportModel {
       menuTanpaResep: ((j['menu_tanpa_resep'] ?? []) as List).map((e) => e.toString()).toList(),
       jumlahBarangMasuk: int.tryParse((j['jumlah_barang_masuk'] ?? 0).toString()) ?? 0,
       totalBelanjaBarangMasuk: belanjaBm,
+      totalBarangKeluarEksternal: keluarEkst,
+      totalBelanjaBarangMasukBersih: belanjaBersih,
       totalPengeluaranKas: totalKasKeluar,
       arusKasBersih: kasBersih,
       nilaiAsetStokGudang:
@@ -283,6 +321,7 @@ class ProfitReportModel {
       nilaiAsetStokSaatIni:
           double.tryParse((j['nilai_aset_stok_saat_ini'] ?? 0).toString()) ?? 0.0,
       jumlahBarangKeluar: int.tryParse((j['jumlah_barang_keluar'] ?? 0).toString()) ?? 0,
+      jumlahBarangKeluarEksternal: int.tryParse((j['jumlah_barang_keluar_eksternal'] ?? 0).toString()) ?? 0,
       jumlahSesiOpname: int.tryParse((j['jumlah_sesi_opname'] ?? 0).toString()) ?? 0,
       jumlahStokMenipis: int.tryParse((j['jumlah_stok_menipis'] ?? 0).toString()) ?? 0,
       totalShiftTerjadwal: int.tryParse((j['total_shift_terjadwal'] ?? 0).toString()) ?? 0,
@@ -678,6 +717,7 @@ class ReportingProvider with ChangeNotifier {
   List<StokMenipisItemModel> _stokMenipisList = [];
   HppMenuReportModel? _hppMenuReport;
   BarangMasukRekapResponse? _barangMasukRekap;
+  BarangKeluarRekapResponse? _barangKeluarRekap;
 
   bool get isLoading => _isLoading;
   ProfitReportModel? get profitReport => _profitReport;
@@ -689,6 +729,7 @@ class ReportingProvider with ChangeNotifier {
   List<StokMenipisItemModel> get stokMenipisList => _stokMenipisList;
   HppMenuReportModel? get hppMenuReport => _hppMenuReport;
   BarangMasukRekapResponse? get barangMasukRekap => _barangMasukRekap;
+  BarangKeluarRekapResponse? get barangKeluarRekap => _barangKeluarRekap;
 
   void updateAuth(AuthProvider auth) {
     _auth = auth;
@@ -808,11 +849,18 @@ class ReportingProvider with ChangeNotifier {
       if (responses[1].statusCode == 200) {
         _breakdownReport = ExpenseBreakdownReportModel.fromJson(jsonDecode(responses[1].body));
       }
-      await loadBarangMasukRekap(
-        tanggalMulai: bmStart ?? _profitReport?.periodeMulai,
-        tanggalSelesai: bmEnd ?? _profitReport?.periodeSelesai,
-        notify: false,
-      );
+      await Future.wait([
+        loadBarangMasukRekap(
+          tanggalMulai: bmStart ?? _profitReport?.periodeMulai,
+          tanggalSelesai: bmEnd ?? _profitReport?.periodeSelesai,
+          notify: false,
+        ),
+        loadBarangKeluarRekap(
+          tanggalMulai: bmStart ?? _profitReport?.periodeMulai,
+          tanggalSelesai: bmEnd ?? _profitReport?.periodeSelesai,
+          notify: false,
+        ),
+      ]);
     } catch (_) {
     } finally {
       if (notify) {
@@ -838,6 +886,27 @@ class ReportingProvider with ChangeNotifier {
       );
       if (rekap != null) {
         _barangMasukRekap = rekap;
+      }
+    } catch (_) {}
+    if (notify) notifyListeners();
+  }
+
+  Future<void> loadBarangKeluarRekap({
+    String? tanggalMulai,
+    String? tanggalSelesai,
+    String? titikTujuan,
+    bool notify = true,
+  }) async {
+    if (_auth?.token == null) return;
+    try {
+      final rekap = await fetchBarangKeluarRekap(
+        headers: _headers,
+        tanggalMulai: tanggalMulai,
+        tanggalSelesai: tanggalSelesai,
+        titikTujuan: titikTujuan,
+      );
+      if (rekap != null) {
+        _barangKeluarRekap = rekap;
       }
     } catch (_) {}
     if (notify) notifyListeners();

@@ -33,7 +33,8 @@ class Bahan {
 
   bool get punyaKemasan => isiPerKemasan > 0;
 
-  bool cocokUntukTitik(TitikStok t) => area == 'semua' || area == t.apiValue;
+  bool cocokUntukTitik(TitikStok t) =>
+      t == TitikStok.eksternal || area == 'semua' || area == t.apiValue;
 
   String get areaLabel {
     switch (area) {
@@ -238,7 +239,8 @@ class BarangMasukItem {
 /// Titik operasional tujuan barang keluar (kolom ENUM titik_tujuan / titik).
 enum TitikStok {
   bar('bar', 'Bar'),
-  kitchen('kitchen', 'Kitchen');
+  kitchen('kitchen', 'Kitchen'),
+  eksternal('eksternal', 'Eksternal');
 
   final String apiValue;
   final String label;
@@ -246,17 +248,28 @@ enum TitikStok {
 }
 
 /// Satu baris input di form Barang Keluar (-> barang_keluar_detail).
-/// [jumlah] dalam SATUAN KECIL (ml/gram/pcs), sesuai skema.
+/// Mendukung input per kemasan besar + eceran satuan kecil (atau langsung jumlah satuan kecil).
 class BarangKeluarItem {
   final Bahan bahan;
-  final double jumlah;
+  final int kemasan;
+  final double eceran;
 
-  const BarangKeluarItem({required this.bahan, required this.jumlah});
+  const BarangKeluarItem({
+    required this.bahan,
+    this.kemasan = 0,
+    double? eceran,
+    double? jumlah,
+  }) : eceran = eceran ?? jumlah ?? 0;
+
+  double get jumlah =>
+      (bahan.punyaKemasan ? kemasan * bahan.isiPerKemasan : kemasan.toDouble()) + eceran;
 
   Map<String, dynamic> toJson() => {
-    'bahan_id': bahan.id,
-    'jumlah': jumlah,
-  };
+        'bahan_id': bahan.id,
+        'jumlah_kemasan_besar': kemasan,
+        'jumlah_satuan_kecil': eceran,
+        'jumlah': jumlah,
+      };
 }
 
 /// Tipe kejadian opname (kolom ENUM stok_opname.tipe).
@@ -490,6 +503,160 @@ class BarangMasukRekapResponse {
                 0.0,
         items: ((j['items'] as List?) ?? const [])
             .map((e) => BarangMasukRekapItem.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+/// Format kuantitas kemasan + eceran untuk tampilan riwayat gudang.
+String formatQtyKemasan({
+  required int kemasan,
+  required double eceran,
+  required String satuan,
+}) {
+  final parts = <String>[];
+  if (kemasan > 0) parts.add('$kemasan kemasan');
+  if (eceran > 0) parts.add('${formatAngka(eceran)} $satuan');
+  if (parts.isEmpty) return '0 $satuan';
+  return parts.join(' + ');
+}
+
+/// Rincian 1 baris bahan pada riwayat barang keluar gudang.
+class BarangKeluarRekapDetail {
+  final String id;
+  final String bahanId;
+  final String namaBahan;
+  final String satuan;
+  final double isiPerKemasan;
+  final int jumlahKemasanBesar;
+  final double jumlahSatuanKecil;
+  final double jumlah;
+  final double hargaSatuan;
+  final double subtotalNilai;
+
+  const BarangKeluarRekapDetail({
+    required this.id,
+    required this.bahanId,
+    required this.namaBahan,
+    required this.satuan,
+    this.isiPerKemasan = 0,
+    this.jumlahKemasanBesar = 0,
+    this.jumlahSatuanKecil = 0,
+    required this.jumlah,
+    this.hargaSatuan = 0,
+    this.subtotalNilai = 0,
+  });
+
+  String get labelKemasan {
+    if (isiPerKemasan > 0 && (jumlahKemasanBesar > 0 || jumlahSatuanKecil > 0)) {
+      return formatQtyKemasan(
+        kemasan: jumlahKemasanBesar,
+        eceran: jumlahSatuanKecil,
+        satuan: satuan,
+      );
+    }
+    return '${formatAngka(jumlah)} $satuan';
+  }
+
+  factory BarangKeluarRekapDetail.fromJson(Map<String, dynamic> j) =>
+      BarangKeluarRekapDetail(
+        id: j['id']?.toString() ?? '',
+        bahanId: j['bahan_id']?.toString() ?? '',
+        namaBahan: j['nama_bahan']?.toString() ?? '-',
+        satuan: j['satuan']?.toString() ?? '',
+        isiPerKemasan:
+            double.tryParse((j['isi_per_kemasan'] ?? 0).toString()) ?? 0.0,
+        jumlahKemasanBesar:
+            int.tryParse((j['jumlah_kemasan_besar'] ?? 0).toString()) ?? 0,
+        jumlahSatuanKecil:
+            double.tryParse((j['jumlah_satuan_kecil'] ?? 0).toString()) ?? 0.0,
+        jumlah: double.tryParse((j['jumlah'] ?? 0).toString()) ?? 0.0,
+        hargaSatuan:
+            double.tryParse((j['harga_satuan'] ?? 0).toString()) ?? 0.0,
+        subtotalNilai:
+            double.tryParse((j['subtotal_nilai'] ?? 0).toString()) ?? 0.0,
+      );
+}
+
+/// 1 catatan transaksi barang keluar gudang beserta rincian bahan.
+class BarangKeluarRekapItem {
+  final String id;
+  final String titikTujuan; // bar | kitchen | eksternal
+  final String? tujuanEksternal;
+  final String? catatan;
+  final double nilaiKeluar;
+  final String karyawanId;
+  final String namaKaryawan;
+  final DateTime? waktu;
+  final List<BarangKeluarRekapDetail> details;
+
+  const BarangKeluarRekapItem({
+    required this.id,
+    required this.titikTujuan,
+    this.tujuanEksternal,
+    this.catatan,
+    this.nilaiKeluar = 0,
+    required this.karyawanId,
+    required this.namaKaryawan,
+    this.waktu,
+    this.details = const [],
+  });
+
+  String get tujuanLabel {
+    if (titikTujuan == 'eksternal') {
+      final t = (tujuanEksternal ?? '').trim();
+      return t.isNotEmpty ? 'Eksternal · $t' : 'Eksternal';
+    }
+    if (titikTujuan == 'kitchen') return 'Kitchen';
+    return 'Bar';
+  }
+
+  factory BarangKeluarRekapItem.fromJson(Map<String, dynamic> j) =>
+      BarangKeluarRekapItem(
+        id: j['id']?.toString() ?? '',
+        titikTujuan: (j['titik_tujuan'] ?? 'bar').toString().toLowerCase(),
+        tujuanEksternal: j['tujuan_eksternal']?.toString(),
+        catatan: j['catatan']?.toString(),
+        nilaiKeluar:
+            double.tryParse((j['nilai_keluar'] ?? 0).toString()) ?? 0.0,
+        karyawanId: j['karyawan_id']?.toString() ?? '',
+        namaKaryawan: j['nama_karyawan']?.toString() ?? '-',
+        waktu: DateTime.tryParse(j['waktu']?.toString() ?? ''),
+        details: ((j['details'] as List?) ?? const [])
+            .map((e) =>
+                BarangKeluarRekapDetail.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+/// Respons lengkap riwayat barang keluar dari GET /stok/barang-keluar.
+class BarangKeluarRekapResponse {
+  final int totalTransaksi;
+  final int totalItemKeluar;
+  final double totalNilaiKeluar;
+  final double totalNilaiEksternal;
+  final List<BarangKeluarRekapItem> items;
+
+  const BarangKeluarRekapResponse({
+    required this.totalTransaksi,
+    this.totalItemKeluar = 0,
+    required this.totalNilaiKeluar,
+    required this.totalNilaiEksternal,
+    required this.items,
+  });
+
+  factory BarangKeluarRekapResponse.fromJson(Map<String, dynamic> j) =>
+      BarangKeluarRekapResponse(
+        totalTransaksi:
+            int.tryParse((j['total_transaksi'] ?? 0).toString()) ?? 0,
+        totalItemKeluar:
+            int.tryParse((j['total_item_keluar'] ?? 0).toString()) ?? 0,
+        totalNilaiKeluar:
+            double.tryParse((j['total_nilai_keluar'] ?? 0).toString()) ?? 0.0,
+        totalNilaiEksternal:
+            double.tryParse((j['total_nilai_eksternal'] ?? 0).toString()) ??
+                0.0,
+        items: ((j['items'] as List?) ?? const [])
+            .map((e) => BarangKeluarRekapItem.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
 }

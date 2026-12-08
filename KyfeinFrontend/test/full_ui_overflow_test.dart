@@ -732,6 +732,10 @@ dynamic _mockJsonForUri(String method, Uri uri) {
     ];
   }
 
+  if (path.contains('/pesanan-meja')) {
+    return [];
+  }
+
   if (path.contains('/transaksi/shift-aktif/laporan')) {
     return {
       'jadwal_shift_id': 'jdw-1',
@@ -1257,6 +1261,41 @@ dynamic _mockJsonForUri(String method, Uri uri) {
           'selisih_terakhir_vs_avg': -0.5,
           'tanggal_beli_terakhir': today,
           'jumlah_menu_terkait': 3,
+        },
+      ],
+    };
+  }
+
+  if (path.contains('/stok/barang-keluar') && method == 'GET') {
+    return {
+      'total_transaksi': 1,
+      'total_item_keluar': 1,
+      'total_nilai_keluar': 150000,
+      'total_nilai_eksternal': 150000,
+      'items': [
+        {
+          'id': 'bk-1',
+          'titik_tujuan': 'eksternal',
+          'tujuan_eksternal': 'Cafe Cabang Timur',
+          'catatan': 'Transfer stok weekend',
+          'nilai_keluar': 150000,
+          'karyawan_id': 'usr-1',
+          'nama_karyawan': 'Frans Admin',
+          'waktu': '${today}T09:15:00',
+          'details': [
+            {
+              'id': 'bkd-1',
+              'bahan_id': 'b-1',
+              'nama_bahan': 'Kopi Arabica',
+              'satuan': 'gram',
+              'isi_per_kemasan': 1000,
+              'jumlah_kemasan_besar': 1,
+              'jumlah_satuan_kecil': 0,
+              'jumlah': 1000,
+              'harga_satuan': 150,
+              'subtotal_nilai': 150000,
+            },
+          ],
         },
       ],
     };
@@ -2041,9 +2080,10 @@ void main() {
       // Kitchen hanya menampilkan item kitchen ('Nasi Goreng Spesial'), bukan item bar
       expect(find.textContaining('Nasi Goreng Spesial'), findsOneWidget);
       expect(find.textContaining('Iced Americano Long Name Variant Check'), findsNothing);
+      expect(find.text('Cetak Checker'), findsOneWidget);
 
       // Mulai proses item kitchen -> buka dropdown status dan pindah ke tab Diproses
-      await tester.tap(find.text('Mulai Proses (Diproses)').first);
+      await tester.tap(find.text('Mulai Proses').first);
       await tester.pumpAndSettle();
       expect(find.text('Menunggu (0)'), findsOneWidget);
       await tester.tap(find.byType(DropdownButton<int>));
