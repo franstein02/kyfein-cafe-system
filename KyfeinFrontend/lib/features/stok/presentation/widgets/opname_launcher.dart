@@ -42,7 +42,7 @@ Future<TitikStok?> _pilihTitik(BuildContext context) {
     builder: (ctx) => SimpleDialog(
       title: const Text('Opname untuk titik mana?'),
       children: [
-        for (final t in TitikStok.values)
+        for (final t in const [TitikStok.bar, TitikStok.kitchen])
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, t),
             child: Text(t.label),

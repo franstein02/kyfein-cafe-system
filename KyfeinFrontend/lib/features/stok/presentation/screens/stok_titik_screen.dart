@@ -38,7 +38,7 @@ class _StokTitikView extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: SegmentedButton<TitikStok>(
-                  segments: TitikStok.values
+                  segments: const [TitikStok.bar, TitikStok.kitchen]
                       .map((t) => ButtonSegment(value: t, label: Text(t.label)))
                       .toList(),
                   selected: {p.titik},

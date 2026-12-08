@@ -1,20 +1,24 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../../../../core/services/coroutine_test_channel.dart';
+import '../../../../core/widgets/on_duty_guard.dart';
+import '../../../../core/widgets/page_refresh_scope.dart';
 import '../../../auth/providers/auth_provider.dart';
 import '../../providers/transaksi_provider.dart';
+import '../widgets/bill_checker_preview_dialog.dart';
 
 class TransaksiScreen extends StatelessWidget {
   const TransaksiScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (ctx) => TransaksiProvider(auth: ctx.read<AuthProvider>())..loadInitialData(),
-      child: const _TransaksiView(),
+    return OnDutyGuard(
+      featureName: 'Riwayat Transaksi',
+      child: ChangeNotifierProvider(
+        create: (ctx) => TransaksiProvider(auth: ctx.read<AuthProvider>())..loadInitialData(),
+        child: const _TransaksiView(),
+      ),
     );
   }
 }
@@ -54,27 +58,32 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
     final provider = context.watch<TransaksiProvider>();
     final isDesktop = MediaQuery.of(context).size.width > 900;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
-      body: SafeArea(
-        child: RefreshIndicator(
-          color: const Color(0xFF5C3D2E),
+    return PageRefreshRegistrar(
+      onRefresh: provider.loadTransaksi,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF8F9FA),
+        appBar: buildStandaloneAppBar(
+          context,
+          title: 'Riwayat Transaksi',
           onRefresh: provider.loadTransaksi,
-          child: CustomScrollView(
-            slivers: [
-              // ── Header Bar ──────────────────────────────────────────
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isDesktop ? 32 : 16,
-                    vertical: 20,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildHeader(provider, isDesktop),
-                      const SizedBox(height: 16),
-                      _buildDateFilters(provider),
+        ),
+        body: SafeArea(
+          child: RefreshIndicator(
+            color: const Color(0xFF5C3D2E),
+            onRefresh: provider.loadTransaksi,
+            child: CustomScrollView(
+              slivers: [
+                // ── Filter & Summary Bar ────────────────────────────────
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isDesktop ? 32 : 16,
+                      vertical: 14,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildDateFilters(provider),
                       const SizedBox(height: 20),
                       _buildKpiMetrics(provider, isDesktop),
                       const SizedBox(height: 24),
@@ -179,230 +188,8 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
           ),
         ),
       ),
+      ),
     );
-  }
-
-  // ── Header Bar ──────────────────────────────────────────────────────────────
-  Widget _buildHeader(TransaksiProvider provider, bool isDesktop) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFF5C3D2E),
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF5C3D2E).withValues(alpha: 0.25),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: const Icon(Icons.receipt_long_rounded, color: Colors.white, size: 28),
-        ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Riwayat & Rekap Transaksi',
-                style: GoogleFonts.outfit(
-                  fontSize: isDesktop ? 24 : 20,
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFF1F1F1F),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Pantau detail penjualan menu & estimasi pemakaian bahan untuk uji coba stok',
-                style: GoogleFonts.outfit(
-                  fontSize: 13,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        ElevatedButton.icon(
-          onPressed: () => _runCoroutineStressTest(provider),
-          icon: const Icon(Icons.bolt_rounded, size: 18),
-          label: Text(
-            isDesktop ? 'Stress Test 100 Transaksi' : 'Test 100x',
-            style: GoogleFonts.outfit(fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF1B4332),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton.filledTonal(
-          onPressed: provider.isLoading ? null : provider.loadTransaksi,
-          icon: provider.isLoading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.refresh_rounded),
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.white,
-            foregroundColor: const Color(0xFF5C3D2E),
-          ),
-          tooltip: 'Refresh Data',
-        ),
-      ],
-    );
-  }
-
-  Future<void> _runCoroutineStressTest(TransaksiProvider provider) async {
-    if (!CoroutineTestChannel.isSupported) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Stress test Kotlin Coroutine hanya berjalan di Android.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    int firebaseCount = 0;
-    int total = 100;
-    bool cancelling = false;
-    StreamSubscription<Map<String, dynamic>>? sub;
-
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            if (sub == null) {
-              sub = CoroutineTestChannel.progressStream.listen((data) {
-                final f = (data['firebase'] as num?)?.toInt() ?? firebaseCount;
-                final t = (data['total'] as num?)?.toInt() ?? 100;
-                final done = data['done'] == true;
-                final cancelled = data['cancelled'] == true;
-
-                if (ctx.mounted) {
-                  setDialogState(() {
-                    firebaseCount = f;
-                    total = t;
-                  });
-                }
-
-                if (done) {
-                  sub?.cancel();
-                  if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          cancelled
-                              ? 'Dibatalkan ($f/$t transaksi tersimpan di Firebase)'
-                              : 'Stress test selesai: $f/$t transaksi tersimpan di Firebase',
-                        ),
-                        backgroundColor:
-                            cancelled ? Colors.orange.shade800 : const Color(0xFF1B4332),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    provider.loadTransaksi();
-                  }
-                }
-              });
-              CoroutineTestChannel.startStressTest();
-            }
-
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-              title: Row(
-                children: [
-                  const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Color(0xFF1B4332),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Stress Test 100 Transaksi',
-                      style: GoogleFonts.outfit(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 17,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Menjalankan Kotlin Coroutine (Dispatchers.IO + Mutex) ke Firebase RTDB...',
-                    style: GoogleFonts.outfit(
-                      fontSize: 13,
-                      color: Colors.grey.shade700,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Firebase RTDB',
-                          style: GoogleFonts.outfit(fontWeight: FontWeight.w600)),
-                      Text('$firebaseCount / $total',
-                          style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: total > 0 ? firebaseCount / total : 0,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(6),
-                    color: const Color(0xFF1B4332),
-                    backgroundColor: Colors.grey.shade200,
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton.icon(
-                  onPressed: cancelling
-                      ? null
-                      : () async {
-                          setDialogState(() => cancelling = true);
-                          await CoroutineTestChannel.cancelStressTest();
-                        },
-                  icon: const Icon(Icons.cancel_outlined, color: Colors.red),
-                  label: Text(
-                    cancelling ? 'Membatalkan...' : 'Cancel',
-                    style: GoogleFonts.outfit(
-                      color: Colors.red,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    await sub?.cancel();
   }
 
   // ── Date Filters ────────────────────────────────────────────────────────────
@@ -537,50 +324,261 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
     );
   }
 
-  // ── KPI Metrics ─────────────────────────────────────────────────────────────
+  // ── KPI Metrics (Card Terpisah: Penjualan, Makanan/Minuman, & Metode Bayar) ─
   Widget _buildKpiMetrics(TransaksiProvider provider, bool isDesktop) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final crossCount = isDesktop ? 4 : (constraints.maxWidth > 550 ? 4 : 2);
-        return GridView.count(
-          crossAxisCount: crossCount,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: isDesktop ? 2.2 : (crossCount == 2 ? 1.6 : 1.9),
+        final wide = isDesktop || constraints.maxWidth > 560;
+        final salesCrossCount = wide ? 4 : 2;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildKpiCard(
-              title: 'Total Omset',
-              value: currencyFormat.format(provider.totalOmset),
-              icon: Icons.payments_rounded,
-              color: const Color(0xFF1B4332),
-              subtitle: 'Penjualan Selesai',
+            // 1. Ringkasan Penjualan & Menu Terjual (Makanan & Minuman terpisah)
+            GridView.count(
+              crossAxisCount: salesCrossCount,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: isDesktop ? 2.1 : (salesCrossCount == 2 ? 1.42 : 1.75),
+              children: [
+                _buildKpiCard(
+                  title: 'Total Omset',
+                  value: currencyFormat.format(provider.totalOmset),
+                  icon: Icons.payments_rounded,
+                  color: const Color(0xFF1B4332),
+                  subtitle: '${provider.totalItemTerjual} total item terjual',
+                ),
+                _buildKpiCard(
+                  title: 'Total Transaksi',
+                  value: '${provider.totalTransaksiCount} Order',
+                  icon: Icons.receipt_rounded,
+                  color: const Color(0xFF2B5B84),
+                  subtitle: '${provider.allTransaksi.length} tercatat',
+                ),
+                _buildKpiCard(
+                  title: 'Minuman Terjual',
+                  value: '${provider.totalMinumanTerjual} Item',
+                  icon: Icons.local_cafe_rounded,
+                  color: const Color(0xFF5C3D2E),
+                  subtitle: currencyFormat.format(provider.totalOmsetMinuman),
+                ),
+                _buildKpiCard(
+                  title: 'Makanan Terjual',
+                  value: '${provider.totalMakananTerjual} Item',
+                  icon: Icons.soup_kitchen_rounded,
+                  color: const Color(0xFFD97706),
+                  subtitle: currencyFormat.format(provider.totalOmsetMakanan),
+                ),
+              ],
             ),
-            _buildKpiCard(
-              title: 'Menu Terjual',
-              value: '${provider.totalItemTerjual} Cup / Item',
-              icon: Icons.coffee_rounded,
-              color: const Color(0xFF5C3D2E),
-              subtitle: 'Total Kuantitas',
+            const SizedBox(height: 16),
+            Text(
+              'Metode Pembayaran',
+              style: GoogleFonts.outfit(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: Colors.grey.shade700,
+              ),
             ),
-            _buildKpiCard(
-              title: 'Total Transaksi',
-              value: '${provider.totalTransaksiCount} Order',
-              icon: Icons.receipt_rounded,
-              color: const Color(0xFF2B5B84),
-              subtitle: '${provider.allTransaksi.length} total tercatat',
-            ),
-            _buildKpiCard(
-              title: 'Cash vs QRIS',
-              value: currencyFormat.format(provider.totalCash),
-              icon: Icons.account_balance_wallet_rounded,
-              color: const Color(0xFFB45309),
-              subtitle: 'QRIS: ${currencyFormat.format(provider.totalQris)}',
-            ),
+            const SizedBox(height: 8),
+            // 2. Card terpisah untuk setiap Metode Pembayaran: Tunai, QRIS, Debit
+            if (wide)
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildPaymentKpiCard(
+                      title: 'Tunai (Cash)',
+                      value: currencyFormat.format(provider.totalCash),
+                      countLabel: '${provider.cashTransaksiCount} transaksi',
+                      icon: Icons.money_rounded,
+                      color: const Color(0xFF1B4332),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildPaymentKpiCard(
+                      title: 'QRIS Statis',
+                      value: currencyFormat.format(provider.totalQris),
+                      countLabel: '${provider.qrisTransaksiCount} transaksi',
+                      icon: Icons.qr_code_2_rounded,
+                      color: const Color(0xFF7C3AED),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildPaymentKpiCard(
+                      title: 'Kartu Debit (EDC)',
+                      value: currencyFormat.format(provider.totalDebit),
+                      countLabel: '${provider.debitTransaksiCount} transaksi',
+                      icon: Icons.credit_card_rounded,
+                      color: const Color(0xFF1D4ED8),
+                    ),
+                  ),
+                ],
+              )
+            else
+              Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildPaymentKpiCard(
+                          title: 'Tunai (Cash)',
+                          value: currencyFormat.format(provider.totalCash),
+                          countLabel: '${provider.cashTransaksiCount} transaksi',
+                          icon: Icons.money_rounded,
+                          color: const Color(0xFF1B4332),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildPaymentKpiCard(
+                          title: 'QRIS Statis',
+                          value: currencyFormat.format(provider.totalQris),
+                          countLabel: '${provider.qrisTransaksiCount} transaksi',
+                          icon: Icons.qr_code_2_rounded,
+                          color: const Color(0xFF7C3AED),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _buildPaymentKpiCard(
+                    title: 'Kartu Debit (EDC)',
+                    value: currencyFormat.format(provider.totalDebit),
+                    countLabel: '${provider.debitTransaksiCount} transaksi',
+                    icon: Icons.credit_card_rounded,
+                    color: const Color(0xFF1D4ED8),
+                    compactHorizontal: true,
+                  ),
+                ],
+              ),
           ],
         );
       },
+    );
+  }
+
+  Widget _buildPaymentKpiCard({
+    required String title,
+    required String value,
+    required String countLabel,
+    required IconData icon,
+    required Color color,
+    bool compactHorizontal = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: compactHorizontal
+          ? Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, size: 18, color: color),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.outfit(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      Text(
+                        countLabel,
+                        style: GoogleFonts.outfit(
+                          fontSize: 11,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  value,
+                  style: GoogleFonts.outfit(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(icon, size: 15, color: color),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.outfit(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  countLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 11,
+                    color: Colors.grey.shade500,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -612,14 +610,19 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: GoogleFonts.outfit(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade600,
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade600,
+                  ),
                 ),
               ),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
@@ -706,7 +709,7 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                       Tab(
                         child: Row(
                           children: [
-                            const Icon(Icons.coffee_rounded, size: 18),
+                            const Icon(Icons.restaurant_menu_rounded, size: 18),
                             const SizedBox(width: 8),
                             Text('Rekap Menu Terjual (${menuList.length})'),
                           ],
@@ -985,14 +988,19 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Daftar Transaksi',
-              style: GoogleFonts.outfit(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF1F1F1F),
+            Expanded(
+              child: Text(
+                'Daftar Transaksi',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.outfit(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF1F1F1F),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               '${provider.filteredTransaksi.length} transaksi',
               style: GoogleFonts.outfit(
@@ -1111,9 +1119,17 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
             borderRadius: BorderRadius.circular(10),
           ),
           child: Icon(
-            trx.metodeBayar == 'cash' ? Icons.money_rounded : Icons.qr_code_2_rounded,
+            trx.metodeBayar == 'cash'
+                ? Icons.money_rounded
+                : (trx.metodeBayar == 'debit'
+                    ? Icons.credit_card_rounded
+                    : Icons.qr_code_2_rounded),
             color: isSelesai
-                ? (trx.metodeBayar == 'cash' ? const Color(0xFF1B4332) : const Color(0xFF5C3D2E))
+                ? (trx.metodeBayar == 'cash'
+                    ? const Color(0xFF1B4332)
+                    : (trx.metodeBayar == 'debit'
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF5C3D2E)))
                 : Colors.redAccent,
             size: 20,
           ),
@@ -1156,7 +1172,7 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Text(
-            '$waktuFormatted • ${trx.namaKasir}',
+            '$waktuFormatted • ${trx.namaKasir}${trx.nomorMeja != null && trx.nomorMeja!.isNotEmpty ? " • Meja ${trx.nomorMeja}" : ""}',
             style: GoogleFonts.outfit(
               fontSize: 11,
               color: Colors.grey.shade600,
@@ -1258,7 +1274,7 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                                       borderRadius: BorderRadius.circular(4),
                                     ),
                                     child: Text(
-                                      'KDS: ${item.statusItem.toUpperCase()}',
+                                      'Checker: ${item.statusItem.toUpperCase()}',
                                       style: GoogleFonts.outfit(
                                         fontSize: 9.5,
                                         fontWeight: FontWeight.w700,
@@ -1297,7 +1313,25 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                 const Divider(height: 1),
                 const SizedBox(height: 8),
 
-                // Payment Breakdown
+                // Payment Breakdown & Diskon
+                if (trx.diskon > 0) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Subtotal:', style: GoogleFonts.outfit(fontSize: 12, color: Colors.grey.shade700)),
+                      Text(currencyFormat.format(trx.subtotalHarga), style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Diskon:', style: GoogleFonts.outfit(fontSize: 12, color: Colors.amber.shade900)),
+                      Text('- ${currencyFormat.format(trx.diskon)}', style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                ],
                 if (trx.metodeBayar == 'cash' && trx.uangDiterima != null) ...[
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1316,23 +1350,59 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                   ),
                 ],
 
-                // Action buttons (Void / Cancel)
+                // Action buttons (Cetak Bill, Cetak Checker, Void / Cancel)
                 if (isSelesai) ...[
                   const SizedBox(height: 14),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showVoidDialog(context, trx, provider),
-                      icon: const Icon(Icons.cancel_outlined, size: 16, color: Colors.redAccent),
-                      label: Text(
-                        'Batalkan Transaksi',
-                        style: GoogleFonts.outfit(fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.w600),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => BillCheckerPreviewDialog.show(
+                          context,
+                          data: trx.toPrintableData(),
+                          initialTab: 0,
+                        ),
+                        icon: const Icon(Icons.receipt_long_rounded, size: 15, color: Color(0xFF1B4332)),
+                        label: Text(
+                          'Cetak Bill',
+                          style: GoogleFonts.outfit(fontSize: 12, color: const Color(0xFF1B4332), fontWeight: FontWeight.w600),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFF1B4332)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
                       ),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.redAccent),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => BillCheckerPreviewDialog.show(
+                          context,
+                          data: trx.toPrintableData(),
+                          initialTab: 1,
+                        ),
+                        icon: const Icon(Icons.soup_kitchen_rounded, size: 15, color: Color(0xFFB45309)),
+                        label: Text(
+                          'Checker Kitchen',
+                          style: GoogleFonts.outfit(fontSize: 12, color: const Color(0xFFB45309), fontWeight: FontWeight.w600),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFB45309)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
                       ),
-                    ),
+                      OutlinedButton.icon(
+                        onPressed: () => _showVoidDialog(context, trx, provider),
+                        icon: const Icon(Icons.cancel_outlined, size: 15, color: Colors.redAccent),
+                        label: Text(
+                          'Batalkan',
+                          style: GoogleFonts.outfit(fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.w600),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Colors.redAccent),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ],

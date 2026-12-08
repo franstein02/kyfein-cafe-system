@@ -1,9 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/on_duty_guard.dart';
+import '../../../../core/widgets/page_refresh_scope.dart';
+import '../../../auth/providers/auth_provider.dart';
+import '../../../dashboard/providers/dashboard_provider.dart';
+import '../../../pos/presentation/widgets/bill_checker_preview_dialog.dart';
 import '../../providers/kds_provider.dart';
 
+/// Checker Kitchen (pengganti KDS):
+/// Menampilkan lembar checker per pesanan berisi no meja, tanggal, jam, nomor pesanan,
+/// daftar menu + jumlah + note request, serta tombol Cetak Checker untuk bill printer kitchen.
 class KdsScreen extends StatefulWidget {
   final String areaProduksi; // 'kitchen', 'bar', or 'all'
   const KdsScreen({super.key, this.areaProduksi = 'kitchen'});
@@ -16,6 +25,17 @@ class _KdsScreenState extends State<KdsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   late String _activeArea;
+  KdsProvider? _kdsProvider;
+
+  bool _canAccessKds() {
+    try {
+      final auth = context.read<AuthProvider>();
+      if (auth.role != 'karyawan') return true;
+      return context.read<DashboardProvider>().isOnDuty;
+    } catch (_) {
+      return true;
+    }
+  }
 
   @override
   void initState() {
@@ -26,8 +46,17 @@ class _KdsScreenState extends State<KdsScreen>
       if (mounted) setState(() {});
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<KdsProvider>().initArea(_activeArea);
+      if (!mounted) return;
+      if (_canAccessKds()) {
+        context.read<KdsProvider>().initArea(_activeArea);
+      }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _kdsProvider = context.read<KdsProvider>();
   }
 
   @override
@@ -40,6 +69,7 @@ class _KdsScreenState extends State<KdsScreen>
 
   @override
   void dispose() {
+    _kdsProvider?.stopRealtime();
     _tabController.dispose();
     super.dispose();
   }
@@ -54,167 +84,153 @@ class _KdsScreenState extends State<KdsScreen>
   Widget build(BuildContext context) {
     final prov = context.watch<KdsProvider>();
 
-    return Scaffold(
-      backgroundColor: AppTheme.backgroundColor,
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
-            ),
-            child: Wrap(
-              spacing: 16,
-              runSpacing: 12,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Layar Pesanan / KDS',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textColor,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: prov.isConnected
-                                ? Colors.green.shade50
-                                : Colors.orange.shade50,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: prov.isConnected
-                                  ? Colors.green.shade300
-                                  : Colors.orange.shade300,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.circle,
-                                size: 8,
-                                color: prov.isConnected
-                                    ? Colors.green.shade700
-                                    : Colors.orange.shade700,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                prov.isConnected ? 'REALTIME LIVE' : 'POLLING',
-                                style: TextStyle(
-                                  color: prov.isConnected
-                                      ? Colors.green.shade800
-                                      : Colors.orange.shade800,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Antrian produksi pesanan realtime dari kasir POS berdasarkan kategori menu',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
-                    ),
-                  ],
+    return OnDutyGuard(
+      featureName: 'Checker Kitchen',
+      child: PageRefreshRegistrar(
+        onRefresh: () => prov.loadOrders(area: _activeArea),
+        child: Scaffold(
+          backgroundColor: AppTheme.backgroundColor,
+          appBar: buildStandaloneAppBar(
+            context,
+            title: 'Checker Kitchen',
+            onRefresh: () => prov.loadOrders(area: _activeArea),
+          ),
+          body: Column(
+            children: [
+              // Status realtime + dropdown filter status
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: AppTheme.backgroundColor,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.borderColor),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<int>(
-                          value: _tabController.index,
-                          isDense: true,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.primaryColor),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textColor,
-                          ),
-                          onChanged: (val) {
-                            if (val != null) {
-                              _tabController.animateTo(val);
-                              setState(() {});
-                            }
-                          },
-                          items: [
-                            DropdownMenuItem(
-                              value: 0,
-                              child: Text('Menunggu (${prov.menungguOrders.length})'),
-                            ),
-                            DropdownMenuItem(
-                              value: 1,
-                              child: Text('Diproses (${prov.diprosesOrders.length})'),
-                            ),
-                            DropdownMenuItem(
-                              value: 2,
-                              child: Text('Selesai (${prov.selesaiOrders.length})'),
-                            ),
-                            DropdownMenuItem(
-                              value: 3,
-                              child: Text('Semua Status (${prov.orders.length})'),
-                            ),
-                          ],
+                        color: prov.isConnected
+                            ? Colors.green.shade50
+                            : Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: prov.isConnected
+                              ? Colors.green.shade300
+                              : Colors.orange.shade300,
                         ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.circle,
+                            size: 8,
+                            color: prov.isConnected
+                                ? Colors.green.shade700
+                                : Colors.orange.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            prov.isConnected ? 'REALTIME LIVE' : 'POLLING',
+                            style: TextStyle(
+                              color: prov.isConnected
+                                  ? Colors.green.shade800
+                                  : Colors.orange.shade800,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: prov.isLoading ? null : () => prov.loadOrders(area: _activeArea),
-                      tooltip: 'Muat Ulang Pesanan',
-                      style: IconButton.styleFrom(
-                        backgroundColor: AppTheme.backgroundColor,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: const BorderSide(color: AppTheme.borderColor),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 215),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppTheme.backgroundColor,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.borderColor),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<int>(
+                                value: _tabController.index,
+                                isDense: true,
+                                isExpanded: true,
+                                icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.primaryColor),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textColor,
+                                ),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _tabController.animateTo(val);
+                                    setState(() {});
+                                  }
+                                },
+                                items: [
+                                  DropdownMenuItem(
+                                    value: 0,
+                                    child: Text(
+                                      'Menunggu (${prov.menungguOrders.length})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 1,
+                                    child: Text(
+                                      'Diproses (${prov.diprosesOrders.length})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 2,
+                                    child: Text(
+                                      'Selesai (${prov.selesaiOrders.length})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 3,
+                                    child: Text(
+                                      'Semua Status (${prov.orders.length})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      icon: const Icon(Icons.refresh_rounded, size: 18, color: AppTheme.primaryColor),
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              if (context.watch<AuthProvider>().role != 'karyawan')
+                _buildAreaHeader(prov),
+              Expanded(
+                child: prov.isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildCheckerList(prov, prov.menungguOrders, 'Belum ada checker pesanan baru berstatus Menunggu.'),
+                          _buildCheckerList(prov, prov.diprosesOrders, 'Belum ada pesanan yang sedang Diproses di kitchen.'),
+                          _buildCheckerList(prov, prov.selesaiOrders, 'Belum ada checker pesanan yang Selesai dibuat.'),
+                          _buildCheckerList(prov, prov.orders, 'Belum ada checker pesanan pada area ini.'),
+                        ],
+                      ),
+              ),
+            ],
           ),
-          _buildAreaHeader(prov),
-          Expanded(
-            child: prov.isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildOrderList(prov, prov.menungguOrders, 'Belum ada pesanan baru berstatus Menunggu.'),
-                      _buildOrderList(prov, prov.diprosesOrders, 'Belum ada pesanan yang sedang Diproses.'),
-                      _buildOrderList(prov, prov.selesaiOrders, 'Belum ada pesanan yang Selesai dibuat.'),
-                      _buildOrderList(prov, prov.orders, 'Belum ada antrian pesanan di area ini.'),
-                    ],
-                  ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -222,7 +238,7 @@ class _KdsScreenState extends State<KdsScreen>
   Widget _buildAreaHeader(KdsProvider prov) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
@@ -233,12 +249,12 @@ class _KdsScreenState extends State<KdsScreen>
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           const Text(
-            'Filter Area Produksi:',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            'Cakupan Checker:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
           ),
           _buildAreaChip('kitchen', 'Kitchen (Makanan)', Icons.soup_kitchen_rounded),
           _buildAreaChip('bar', 'Bar (Minuman)', Icons.local_cafe_rounded),
-          _buildAreaChip('all', 'Semua Area (Monitor Admin)', Icons.grid_view_rounded),
+          _buildAreaChip('all', 'Semua Area', Icons.grid_view_rounded),
         ],
       ),
     );
@@ -249,7 +265,7 @@ class _KdsScreenState extends State<KdsScreen>
     return ChoiceChip(
       avatar: Icon(
         icon,
-        size: 16,
+        size: 15,
         color: selected ? Colors.white : AppTheme.primaryColor,
       ),
       label: Text(label),
@@ -258,7 +274,7 @@ class _KdsScreenState extends State<KdsScreen>
       labelStyle: TextStyle(
         color: selected ? Colors.white : Colors.black87,
         fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-        fontSize: 12.5,
+        fontSize: 12,
       ),
       onSelected: (val) {
         if (val) _switchArea(area);
@@ -266,7 +282,7 @@ class _KdsScreenState extends State<KdsScreen>
     );
   }
 
-  Widget _buildOrderList(
+  Widget _buildCheckerList(
     KdsProvider prov,
     List<KdsOrderItem> items,
     String emptyMessage,
@@ -278,7 +294,7 @@ class _KdsScreenState extends State<KdsScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.restaurant_rounded, size: 56, color: Colors.grey.shade400),
+              Icon(Icons.receipt_long_rounded, size: 54, color: Colors.grey.shade400),
               const SizedBox(height: 12),
               Text(
                 emptyMessage,
@@ -291,28 +307,22 @@ class _KdsScreenState extends State<KdsScreen>
       );
     }
 
+    final tickets = prov.groupTickets(items);
     return RefreshIndicator(
       onRefresh: () => prov.loadOrders(area: _activeArea),
-      child: GridView.builder(
+      child: ListView.separated(
         padding: const EdgeInsets.all(16),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 360,
-          mainAxisExtent: 235,
-          crossAxisSpacing: 14,
-          mainAxisSpacing: 14,
-        ),
-        itemCount: items.length,
-        itemBuilder: (context, idx) {
-          final order = items[idx];
-          return _buildOrderCard(prov, order);
-        },
+        itemCount: tickets.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 14),
+        itemBuilder: (context, idx) => _buildCheckerCard(prov, tickets[idx]),
       ),
     );
   }
 
-  Widget _buildOrderCard(KdsProvider prov, KdsOrderItem order) {
-    final isMenunggu = order.statusItem == 'menunggu';
-    final isDiproses = order.statusItem == 'diproses';
+  Widget _buildCheckerCard(KdsProvider prov, CheckerTicketGroup ticket) {
+    final status = ticket.statusChecker;
+    final isMenunggu = status == 'menunggu';
+    final isDiproses = status == 'diproses';
 
     final statusColor = isMenunggu
         ? Colors.orange.shade800
@@ -326,56 +336,84 @@ class _KdsScreenState extends State<KdsScreen>
             ? 'DIPROSES'
             : 'SELESAI';
 
-    final timeStr = order.waktuTransaksi != null
-        ? DateFormat('HH:mm').format(order.waktuTransaksi!)
-        : '-';
+    final tglStr = DateFormat('dd/MM/yyyy').format(ticket.waktuTransaksi);
+    final jamStr = DateFormat('HH:mm').format(ticket.waktuTransaksi);
+    final mejaLabel = (ticket.nomorMeja != null && ticket.nomorMeja!.trim().isNotEmpty)
+        ? 'MEJA ${ticket.nomorMeja!.trim().toUpperCase()}'
+        : 'TAKEAWAY / KASIR';
+
+    final isBusy = ticket.items.any((i) => prov.isUpdatingDetail(i.id));
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: statusColor.withValues(alpha: 0.45), width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 8,
-            offset: const Offset(0, 3),
+            offset: const Offset(0, 2),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header: Nomor Transaksi & Status Badge
+          // Header Checker: No Meja + No Pesanan + Status + Print
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryColor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
                 child: Text(
-                  order.nomorTransaksi,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13.5,
+                  mejaLabel,
+                  style: GoogleFonts.outfit(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Text(
-                timeStr,
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ticket.nomorTransaksi,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.outfit(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: AppTheme.textColor,
+                      ),
+                    ),
+                    Text(
+                      '$tglStr · $jamStr · ${ticket.items.length} menu (${ticket.totalQty} porsi)',
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   statusLabel,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
                     color: statusColor,
                   ),
                 ),
@@ -383,126 +421,176 @@ class _KdsScreenState extends State<KdsScreen>
             ],
           ),
           const Divider(height: 18),
-          // Body: Kode Menu + Qty + Nama Menu + Catatan
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (order.kodeMenu.isNotEmpty)
-                      Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryColor,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          order.kodeMenu,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: Text(
-                        '${order.qty}x ${order.namaMenu}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                if (order.catatan != null && order.catatan!.trim().isNotEmpty)
+          // Daftar Menu + Qty + Note Request
+          ...ticket.items.map((item) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: Colors.amber.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.amber.shade200),
+                      color: const Color(0xFFF3F6F4),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppTheme.borderColor),
                     ),
                     child: Text(
-                      'Catatan: ${order.catatan}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontStyle: FontStyle.italic,
-                        color: Colors.amber.shade900,
+                      '${item.qty}x',
+                      style: GoogleFonts.outfit(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.primaryColor,
                       ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  )
-                else
-                  Text(
-                    'Area: ${order.areaProduksi.toUpperCase()} • Tanpa catatan khusus',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                   ),
-              ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.namaMenu,
+                                style: GoogleFonts.outfit(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textColor,
+                                ),
+                              ),
+                            ),
+                            if (_activeArea == 'all')
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: item.areaProduksi == 'kitchen'
+                                      ? Colors.orange.shade50
+                                      : Colors.teal.shade50,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  item.areaProduksi.toUpperCase(),
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: item.areaProduksi == 'kitchen'
+                                        ? Colors.orange.shade900
+                                        : Colors.teal.shade900,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (item.catatan != null && item.catatan!.trim().isNotEmpty)
+                          Container(
+                            margin: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFFBEB),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFFDE68A)),
+                            ),
+                            child: Text(
+                              'Note: ${item.catatan!.trim()}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          if (ticket.catatanPesanan != null && ticket.catatanPesanan!.trim().isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 2, bottom: 8),
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Text(
+                'Note Pesanan: ${ticket.catatanPesanan!.trim()}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.amber.shade900,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          // Action Button (Menunggu -> Diproses -> Selesai)
-          SizedBox(
-            width: double.infinity,
-            child: isMenunggu
-                ? ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
+          ],
+          const SizedBox(height: 6),
+          // Action Row: Cetak Checker + Mulai Proses / Tandai Selesai
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => BillCheckerPreviewDialog.show(
+                  context,
+                  data: ticket.toPrintableData(),
+                  initialTab: 1,
+                  defaultKitchenOnly: _activeArea == 'kitchen',
+                ),
+                icon: const Icon(Icons.print_rounded, size: 16),
+                label: const Text('Cetak Checker', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFB45309),
+                  side: const BorderSide(color: Color(0xFFB45309)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (isMenunggu)
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: isBusy
+                        ? null
+                        : () => prov.updateCheckerGroupStatus(ticket, 'diproses'),
+                    icon: const Icon(Icons.local_fire_department_rounded, size: 16),
+                    label: const Text('Mulai Proses', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    style: FilledButton.styleFrom(
                       backgroundColor: Colors.blue.shade700,
                       padding: const EdgeInsets.symmetric(vertical: 10),
                     ),
-                    onPressed: () async {
-                      final ok = await prov.updateStatusItem(order.id, 'diproses');
-                      if (mounted && ok) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('${order.qty}x ${order.namaMenu} diubah ke DIPROSES'),
-                            backgroundColor: Colors.blue.shade700,
-                            duration: const Duration(seconds: 2),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: const Text('Mulai Proses (Diproses)'),
-                  )
-                : isDiproses
-                    ? ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green.shade700,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                        onPressed: () async {
-                          final ok = await prov.updateStatusItem(order.id, 'selesai');
-                          if (mounted && ok) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('${order.qty}x ${order.namaMenu} telah SELESAI dibuat!'),
-                                backgroundColor: Colors.green.shade700,
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                        label: const Text('Tandai Selesai'),
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: null,
-                        icon: Icon(Icons.done_all_rounded, size: 18, color: Colors.green.shade700),
-                        label: Text(
-                          'Pesanan Selesai',
-                          style: TextStyle(color: Colors.green.shade700, fontWeight: FontWeight.bold),
-                        ),
+                  ),
+                )
+              else if (isDiproses)
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: isBusy
+                        ? null
+                        : () => prov.updateCheckerGroupStatus(ticket, 'selesai'),
+                    icon: const Icon(Icons.check_circle_rounded, size: 16),
+                    label: const Text('Tandai Selesai', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                  ),
+                )
+              else
+                const Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Pesanan Selesai ✓',
+                      style: TextStyle(
+                        color: Color(0xFF15803D),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
                       ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
