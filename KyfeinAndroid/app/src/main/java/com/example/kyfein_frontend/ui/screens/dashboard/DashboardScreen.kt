@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -85,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kyfein_frontend.data.model.DashboardOverviewData
 import com.example.kyfein_frontend.data.model.PendingApprovalItem
-import com.example.kyfein_frontend.data.model.SalesChartPoint
 import com.example.kyfein_frontend.data.model.ShiftLaporanAktif
 import com.example.kyfein_frontend.data.model.StokMenipisItem
 import com.example.kyfein_frontend.ui.components.OnDutyGuard

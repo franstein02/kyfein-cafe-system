@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
@@ -100,7 +98,6 @@ import com.example.kyfein_frontend.ui.components.BillCheckerPreviewDialog
 import com.example.kyfein_frontend.ui.theme.KyfeinCard
 import com.example.kyfein_frontend.ui.theme.KyfeinColors
 import com.example.kyfein_frontend.ui.theme.KyfeinFormat
-import com.example.kyfein_frontend.ui.theme.StatusBadge
 import com.example.kyfein_frontend.viewmodel.AppContainer
 import com.example.kyfein_frontend.viewmodel.AppUiState
 import kotlinx.coroutines.launch

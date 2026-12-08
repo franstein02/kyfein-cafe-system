@@ -18,7 +18,6 @@ import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 
 /**
  * Centralized Firebase Realtime Database (RTDB) helper.
@@ -41,8 +40,6 @@ object RtdbClient {
         val r = rand.nextInt(0xFFFFFF).toString(36).padStart(4, '0')
         return "$prefix-$ts-$r"
     }
-
-    fun newUuid(): String = UUID.randomUUID().toString()
 
     fun nowLocalIso(): String = LocalDateTime.now().format(isoLocalFmt)
 

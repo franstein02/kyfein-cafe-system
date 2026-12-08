@@ -559,12 +559,4 @@ class MasterDataRepository {
             mapOf("status_aktif" to active, "updated_at" to RtdbClient.nowLocalIso())
         )
     }
-
-    suspend fun promoteKaryawanToAdmin(id: String) {
-        RtdbClient.updateRecord(
-            "karyawan",
-            id,
-            mapOf("role" to "admin", "divisi" to null, "updated_at" to RtdbClient.nowLocalIso())
-        )
-    }
 }

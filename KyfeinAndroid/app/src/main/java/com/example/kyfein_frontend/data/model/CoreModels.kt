@@ -173,16 +173,6 @@ data class IzinRecord(
     val diprosesAt: String? = null
 )
 
-data class FotoRecord(
-    val id: String = "",
-    val jenis: String = "absensi", // absensi | izin | qris | menu | profil
-    val path: String = "",
-    val supabaseUrl: String? = null,
-    val uploaderId: String = "",
-    val dipakai: Boolean = false,
-    val createdAt: String = ""
-)
-
 data class KyfeinNotification(
     val id: String = "",
     val title: String = "",

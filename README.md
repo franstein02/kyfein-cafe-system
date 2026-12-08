@@ -43,8 +43,7 @@ kyfein-cafe-firebase/
 │   └── settings.gradle.kts
 ├── firebase_rtdb_rules.json            # Firebase RTDB Security & Index rules
 ├── firebase_rtdb_full_kyfein.json      # Export/seed lengkap RTDB
-├── firebase_rtdb_seed.json             # Seed awal RTDB
-└── docs/ & Desian_sistem/              # Dokumentasi desain sistem
+└── Desian_sistem/                      # Diagram desain sistem (PlantUML)
 ```
 
 ---
