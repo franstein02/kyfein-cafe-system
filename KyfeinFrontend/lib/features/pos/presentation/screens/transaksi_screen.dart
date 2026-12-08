@@ -273,7 +273,6 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
       return;
     }
 
-    int sqliteCount = 0;
     int firebaseCount = 0;
     int total = 100;
     bool cancelling = false;
@@ -287,7 +286,6 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
           builder: (ctx, setDialogState) {
             if (sub == null) {
               sub = CoroutineTestChannel.progressStream.listen((data) {
-                final s = (data['sqlite'] as num?)?.toInt() ?? sqliteCount;
                 final f = (data['firebase'] as num?)?.toInt() ?? firebaseCount;
                 final t = (data['total'] as num?)?.toInt() ?? 100;
                 final done = data['done'] == true;
@@ -295,7 +293,6 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
 
                 if (ctx.mounted) {
                   setDialogState(() {
-                    sqliteCount = s;
                     firebaseCount = f;
                     total = t;
                   });
@@ -309,8 +306,8 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                       SnackBar(
                         content: Text(
                           cancelled
-                              ? 'Dibatalkan ($f/$t Firebase, $s/$t SQLite tersimpan)'
-                              : 'Stress test selesai: $f/$t transaksi tersimpan di Firebase & $s/$t di SQLite',
+                              ? 'Dibatalkan ($f/$t transaksi tersimpan di Firebase)'
+                              : 'Stress test selesai: $f/$t transaksi tersimpan di Firebase',
                         ),
                         backgroundColor:
                             cancelled ? Colors.orange.shade800 : const Color(0xFF1B4332),
@@ -355,7 +352,7 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Menjalankan Kotlin Coroutine (Dispatchers.IO + Mutex) ke Firebase RTDB & SQLite lokal...',
+                    'Menjalankan Kotlin Coroutine (Dispatchers.IO + Mutex) ke Firebase RTDB...',
                     style: GoogleFonts.outfit(
                       fontSize: 13,
                       color: Colors.grey.shade700,
@@ -377,24 +374,6 @@ class _TransaksiViewState extends State<_TransaksiView> with SingleTickerProvide
                     minHeight: 8,
                     borderRadius: BorderRadius.circular(6),
                     color: const Color(0xFF1B4332),
-                    backgroundColor: Colors.grey.shade200,
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('SQLite Lokal',
-                          style: GoogleFonts.outfit(fontWeight: FontWeight.w600)),
-                      Text('$sqliteCount / $total',
-                          style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: total > 0 ? sqliteCount / total : 0,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(6),
-                    color: const Color(0xFF5C3D2E),
                     backgroundColor: Colors.grey.shade200,
                   ),
                 ],
