@@ -1,112 +1,74 @@
-# Kyfein — Cafe POS & Management System
+# Kyfein — Native Android Kotlin POS & Cafe Operations System (Branch `firebase`)
 
-Kyfein is an on-premise Cafe POS & Operations Management System built with a **Modular Monolith** architecture. Designed for 1 cafe location, featuring 6 core operational modules.
+Branch `firebase` adalah versi **100% Native Android Kotlin (Jetpack Compose + Material 3)** dari sistem operasional **Kyfein Cafe**, bermigrasi penuh dari Flutter + FastAPI/MySQL ke arsitektur serverless **Firebase Realtime Database + Firebase Auth/FCM + Supabase Storage**.
 
----
-
-## 🏗️ Architecture & Stack
-
-- **Backend (`KyfeinBackend/`):** Python FastAPI + SQLAlchemy + MySQL (`db_kyfein`), WebSockets for KDS realtime events.
-- **Frontend (`KyfeinFrontend/`):** Flutter (Flutter Web for Laragon/Nginx deployment on iOS/PC, APK for Android POS/KDS devices).
-- **Web Server & Reverse Proxy:** Nginx (Laragon environment on Windows PC Server).
-- **Database:** MySQL / MariaDB (Database name: `db_kyfein`).
+> Branch `main` (Flutter + FastAPI/MySQL) tetap utuh dan tidak berubah.
 
 ---
 
-## 📁 Repository Structure
+## 🏗️ Arsitektur & Tech Stack
 
-```
-Project-Kyfein/
-├── .gitignore
-├── README.md
-├── nginx.conf.example
-├── rencana-pengembangan-kyfein.md    # Architecture & business rules reference
-├── schema_kyfein_mysql.sql           # MySQL database schema definition
-├── KyfeinBackend/                    # FastAPI Modular Monolith Backend
+- **Aplikasi Android (`KyfeinAndroid/`):** 100% Kotlin + Jetpack Compose + Material 3 (AGP `9.1.0`, Gradle `9.3.1`, minSdk `24`, targetSdk `35`).
+- **Database & Realtime:** Firebase Realtime Database (`https://pml07-df81c-default-rtdb.asia-southeast1.firebasedatabase.app`) untuk seluruh data transaksi, KDS Checker realtime, Pesanan Meja QR realtime, stok/opname, jadwal/absensi, master data, dan pelaporan keuangan.
+- **Autentikasi & Push Notification:** Firebase Auth (Email/Password + Google Sign-In, dengan fallback verifikasi BCrypt & plaintext RTDB) dan Firebase Cloud Messaging (FCM).
+- **Penyimpanan Foto:** Supabase Storage (bucket `Storage`, folder `menu/` untuk foto menu dan `absensi/` untuk selfie absensi, bukti izin, & bukti QRIS) dengan kompresi otomatis EXIF-aware JPEG <= 1280px.
+- **Printing & QR:** Native Android `PdfDocument` + `PrintManager` (58mm/80mm Bill Customer, Checker Kitchen, dan A4 4-up QR Meja) + ZXing QR generator.
+- **Peta & Geofencing:** OpenStreetMap (`osmdroid`) + Nominatim search + FusedLocationProviderClient + validasi radius Haversine.
+
+---
+
+## 📁 Struktur Repository (`firebase`)
+
+```text
+kyfein-cafe-firebase/
+├── KyfeinAndroid/                      # Project Android Studio murni Kotlin + Jetpack Compose
 │   ├── app/
-│   │   ├── api/v1/endpoints/        # Auth, Karyawan, Master, Transaksi, Stok, Absensi, Jadwal, KDS, Reporting
-│   │   ├── core/                    # Security, Database, Config, Dependencies
-│   │   ├── models/                  # SQLAlchemy ORM Models
-│   │   ├── schemas/                 # Pydantic Schemas
-│   │   └── main.py                  # FastAPI Application & WebSocket Manager
-│   ├── scripts/                     # Seed Admin script
-│   ├── .env.example
-│   └── requirements.txt
-└── KyfeinFrontend/                   # Flutter Web & Mobile Client Application
-    ├── lib/
-    │   ├── core/                    # API client, WebSocket client, Theme, Storage
-    │   ├── features/                # Auth, POS, KDS, Absensi, Stok, Jadwal, Reporting
-    │   └── main.dart
-    └── pubspec.yaml
+│   │   ├── build.gradle.kts
+│   │   ├── google-services.json        # (lokal, di-ignore git)
+│   │   └── src/
+│   │       ├── main/java/com/example/kyfein_frontend/
+│   │       │   ├── data/model/         # Core, POS/KDS, Stok/Opname, Reporting models
+│   │       │   ├── data/remote/        # RtdbClient (Firebase RTDB) & SupabaseStorageClient
+│   │       │   ├── data/local/         # SessionManager (EncryptedSharedPreferences) & FCM
+│   │       │   ├── data/repository/    # Auth, MasterData, Attendance, Pos, Stok, Reporting
+│   │       │   ├── domain/             # BusinessMath (Haversine, Addon, AVG HPP, BOM Audit, Pro-Rata)
+│   │       │   ├── service/            # ThermalPrintService (PDF/PrintManager/ZXing) & LocationHelper
+│   │       │   ├── viewmodel/          # AppContainer & AppViewModel
+│   │       │   └── ui/                 # Theme, OnDutyGuard, BillCheckerPreviewDialog, MapLokasiPickerDialog,
+│   │       │                           # Login, Dashboard, POS, Transaksi, QR Meja, KDS, Stok, Opname,
+│   │       │                           # Absensi, Jadwal, Master Data, Reporting, Pengeluaran Internal, Notifications
+│   │       └── test/java/com/example/kyfein_frontend/
+│   │           └── BusinessMathTest.kt # Unit tests logika bisnis & rumus keuangan/stok
+│   ├── build.gradle.kts
+│   └── settings.gradle.kts
+├── firebase_rtdb_rules.json            # Firebase RTDB Security & Index rules
+├── firebase_rtdb_full_kyfein.json      # Export/seed lengkap RTDB
+├── firebase_rtdb_seed.json             # Seed awal RTDB
+└── docs/ & Desian_sistem/              # Dokumentasi desain sistem
 ```
 
 ---
 
-## 🚀 Setup & Installation Guide
+## 🚀 Cara Membuka & Build
 
-### 1. Database Setup (`db_kyfein`)
-1. Open Laragon / MySQL Server.
-2. Create database named `db_kyfein`:
-   ```sql
-   CREATE DATABASE db_kyfein CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+1. Pastikan file `KyfeinAndroid/app/google-services.json` tersedia (untuk project Firebase `pml07-df81c`, package `com.example.kyfein_frontend`).
+2. Buka folder **`KyfeinAndroid/`** di **Android Studio**, atau jalankan lewat terminal:
+   ```powershell
+   cd KyfeinAndroid
+   .\gradlew.bat testDebugUnitTest assembleDebug
    ```
-3. Import `schema_kyfein_mysql.sql` into `db_kyfein`.
-
-### 2. Backend Setup (`KyfeinBackend`)
-1. Navigate to backend directory:
-   ```bash
-   cd KyfeinBackend
-   ```
-2. Create and activate a virtual environment:
-   ```bash
-   python -m venv venv
-   # On Windows PowerShell:
-   .\venv\Scripts\Activate.ps1
-   ```
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Copy `.env.example` to `.env` and adjust database credentials:
-   ```bash
-   copy .env.example .env
-   ```
-5. Seed initial Admin account directly in the database (as specified in 4.3):
-   ```bash
-   python scripts/seed_admin.py
-   ```
-6. Run the FastAPI development server:
-   ```bash
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-   ```
-   - OpenAPI Docs: `http://localhost:8000/docs`
-
-### 3. Nginx Reverse Proxy Setup (Laragon)
-Copy snippet from `nginx.conf.example` into your Nginx virtual host configuration (`nginx/conf/vhosts/kyfein.conf`).
-
-### 4. Frontend Setup (`KyfeinFrontend`)
-1. Navigate to frontend directory:
-   ```bash
-   cd KyfeinFrontend
-   ```
-2. Fetch dependencies:
-   ```bash
-   flutter pub get
-   ```
-3. Run locally:
-   ```bash
-   flutter run -d chrome
-   ```
+3. Output APK debug berada di `KyfeinAndroid/app/build/outputs/apk/debug/app-debug.apk`.
+4. Deploy `firebase_rtdb_rules.json` ke Firebase Realtime Database Console untuk memastikan seluruh index query aktif.
 
 ---
 
-## 🔐 Key Business Rules Implemented
+## ✅ Modul Lengkap yang Dimigrasi
 
-1. **Void Transaction Enforcement (`transaksi.py`):** Transactions can only be canceled by the cashier before the `stok_opname` with type `akhir_shift` for that shift is submitted. Status changes to `dibatalkan` (never hard-deleted).
-2. **Active Shift Report (`transaksi.py` / `reporting.py`):** Read-only on-demand query for revenue and payment breakdown (cash/QRIS) strictly scoped to the employee's currently active shift.
-3. **Daily Profit Calculation (`reporting.py`):**
-   $$\text{Daily Profit} = \text{Sales} - \text{HPP} - \frac{\text{Monthly Expenses}}{\text{Days in Month}} - \text{One-Time Expenses}$$
-   HPP is calculated on-demand from recipes ($\text{recipe} \times \text{sold qty}$), not warehouse purchases.
-4. **KDS Realtime Routing (`kds.py`):** WebSocket broadcasts are filtered by `area_produksi` (`kitchen` vs `bar`).
-5. **Twin Checkpoint Stock Opname (`stok.py`):** Supports `carry_forward` (1-tap handover confirmation for same-day shifts) and `hitung_manual` (mandatory physical count for overnight/cross-day shifts).
-6. **Admin Account Security:** Admin accounts are created initially via `scripts/seed_admin.py`.
+1. **Auth & Keamanan:** Login Email/Password (BCrypt + FirebaseAuth), Google Sign-In, Auto-Login sesi terenkripsi, `OnDutyGuard` (4 status blokir operasional karyawan), dan FCM Push Notifications.
+2. **Dashboard:** Mode Admin/Owner (Filter periode, 4 KPI + delta, Arus Kas & Aset Stok, Grafik Penjualan & Profit interaktif, Approval Menunggu, Stok Menipis, Kedisiplinan Tim, Manajemen Role Owner) dan Mode Karyawan (Shift Card, Aksi Cepat, Laporan Shift Aktif / Ruang Kerja Bar & Kitchen).
+3. **POS, Transaksi & QR Meja:** Katalog + BOM preview, Pesanan Meja QR realtime, Varian & Add-on Minuman/Makanan, Diskon Nominal/Persen, Tunai/QRIS Statis (+ opsional bukti foto Supabase)/Debit EDC, Cetak Bill & Checker 58mm/80mm, Riwayat Transaksi + Rekap Menu & Perkiraan BOM + Void/Batal, Manajemen & Cetak A4 QR Meja.
+4. **KDS / Checker Kitchen & Bar:** Stream realtime Firebase RTDB, filter area (Admin), 4 tab status (`Menunggu`, `Diproses`, `Selesai`, `Semua`), kartu tiket per transaksi, transisi status & cetak checker.
+5. **Stok & Opname:** Stok Gudang + Valuasi AVG + BOM preview + Edit Stok, Barang Masuk (Moving Weighted Average HPP), Barang Keluar (Bar/Kitchen/Eksternal dengan pemecahan kemasan presisi), Rekap Masuk & Riwayat Keluar, Stok Titik read-only, Catat Opname 2-Tab (Awal/Akhir Shift + kalkulator multi-bagian + Carry Forward + Revisi), Rekap Stok Harian & Audit BOM vs Fisik + Perbandingan Handover Shift 1 vs Shift 2.
+6. **Jadwal & Absensi:** Absensi GPS Haversine + Selfie Supabase (`absensi/`), Jadwal Karyawan, Request Off, Tukar Shift 2-Tahap (Konfirmasi Rekan -> Approval Admin + swap otomatis), Izin Terlambat & Tidak Masuk (+ bukti foto Supabase), Admin Penugasan Shift, Template Shift CRUD, Approval Center, Monitoring Absensi, dan Map Lokasi Picker OSMDroid.
+7. **Master Data:** Menu & Resep BOM (+ upload foto Supabase `menu/`), Kategori Menu, Master Bahan Baku (auto-init gudang & titik), Kelola Karyawan.
+8. **Reporting & Pengeluaran Internal:** Laba Rugi (Akrual) & Arus Kas Riil & Valuasi Stok, Proporsi Pengeluaran, Laporan Stok & Opname, Laporan Absensi & Perilaku, Catat Pengeluaran Operasional (Bulanan pro-rata & Mendadak + virtual Belanja Bahan), Kategori Biaya, HPP & Margin Menu + Monitor Harga AVG Bahan, serta Pengeluaran Internal (Menu Resmi & Racikan Custom BOM).

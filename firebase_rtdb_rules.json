@@ -11,14 +11,17 @@
     "jadwal_shift": {
       ".indexOn": ["tanggal", "karyawan_id", "area_kerja"]
     },
+    "request_off": {
+      ".indexOn": ["tanggal", "karyawan_id"]
+    },
     "tukar_shift": {
-      ".indexOn": ["status"]
+      ".indexOn": ["status", "status_target"]
     },
     "izin_telat": {
-      ".indexOn": ["status"]
+      ".indexOn": ["status", "jadwal_shift_id"]
     },
     "izin_tidak_masuk": {
-      ".indexOn": ["status"]
+      ".indexOn": ["status", "jadwal_shift_id"]
     },
     "absensi": {
       ".indexOn": ["karyawan_id", "jadwal_shift_id", "jam_masuk"]
@@ -29,15 +32,32 @@
     "barang_masuk": {
       ".indexOn": ["waktu"]
     },
+    "barang_keluar": {
+      ".indexOn": ["titik_tujuan", "waktu"]
+    },
     "transaksi": {
-      ".indexOn": ["nomor_transaksi", "status", "waktu_transaksi", "jadwal_shift_id"]
+      ".indexOn": ["nomor_transaksi", "status", "waktu_transaksi", "jadwal_shift_id", "kasir_id"]
     },
     "transaksi_detail": {
       ".indexOn": ["transaksi_id", "status_item"]
     },
+    "pesanan_meja": {
+      ".indexOn": ["status", "nomor_meja", "nomor_pesanan", "waktu_pesan"]
+    },
+    "pesanan_meja_detail": {
+      ".indexOn": ["pesanan_meja_id"]
+    },
     "pengeluaran": {
       ".indexOn": ["kategori_id", "tipe", "bulan", "tanggal"]
+    },
+    "pengeluaran_internal": {
+      ".indexOn": ["tanggal", "pihak", "waktu"]
+    },
+    "pengeluaran_internal_item": {
+      ".indexOn": ["pengeluaran_internal_id", "area_produksi"]
+    },
+    "pengeluaran_internal_bahan": {
+      ".indexOn": ["pengeluaran_internal_item_id", "bahan_id"]
     }
   }
 }
-

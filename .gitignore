@@ -90,6 +90,10 @@ node_modules/
 *google-services.json
 firebase.json
 
-# Android Build Outputs
+# Android / Gradle (KyfeinAndroid)
+KyfeinAndroid/.gradle/
+KyfeinAndroid/build/
+KyfeinAndroid/app/build/
+KyfeinAndroid/local.properties
 *.apk
 *.aab
