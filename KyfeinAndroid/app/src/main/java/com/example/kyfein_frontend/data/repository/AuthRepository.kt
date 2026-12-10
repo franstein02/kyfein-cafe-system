@@ -3,6 +3,7 @@ package com.example.kyfein_frontend.data.repository
 import com.example.kyfein_frontend.data.local.SessionManager
 import com.example.kyfein_frontend.data.model.Karyawan
 import com.example.kyfein_frontend.data.remote.RtdbClient
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
@@ -18,7 +19,7 @@ class AuthRepository(private val sessionManager: SessionManager) {
         divisi = RtdbClient.strOrNull(m, "divisi"),
         nama = RtdbClient.str(m, "nama"),
         email = RtdbClient.str(m, "email"),
-        nomorHp = RtdbClient.strOrNull(m, "nomor_hp"),
+        nomorHp = RtdbClient.decStrOrNull(m, "nomor_hp"),
         password = RtdbClient.str(m, "password"),
         fotoProfileId = RtdbClient.strOrNull(m, "foto_profile_id"),
         fcmToken = RtdbClient.strOrNull(m, "fcm_token"),
@@ -175,7 +176,7 @@ class AuthRepository(private val sessionManager: SessionManager) {
                 "divisi" to user.divisi,
                 "nama" to user.nama,
                 "email" to user.email,
-                "nomor_hp" to user.nomorHp,
+                "nomor_hp" to AesCryptoHelper.encrypt(user.nomorHp),
                 "password" to user.password,
                 "foto_profile_id" to user.fotoProfileId,
                 "status_aktif" to user.statusAktif,

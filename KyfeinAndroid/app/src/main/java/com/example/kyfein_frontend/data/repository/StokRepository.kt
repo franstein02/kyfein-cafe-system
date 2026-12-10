@@ -27,7 +27,10 @@ import com.example.kyfein_frontend.data.model.StokTitik
 import com.example.kyfein_frontend.data.model.TipeOpname
 import com.example.kyfein_frontend.data.model.TitikStok
 import com.example.kyfein_frontend.data.remote.RtdbClient
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -40,6 +43,7 @@ class StokRepository(
     private val attendanceRepo: AttendanceRepository
 ) {
     private val compactDateFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
+    private val stokMutex = Mutex()
 
     // ── Stok Gudang ─────────────────────────────────────────────────────────
 
@@ -153,7 +157,7 @@ class StokRepository(
         user: Karyawan,
         items: List<BarangMasukInputItem>,
         catatan: String
-    ) {
+    ) = stokMutex.withLock {
         require(items.isNotEmpty()) { "Minimal 1 item bahan masuk wajib diisi" }
         val bahanMap = masterDataRepo.listBahan().associateBy { it.id }
         val sgList = RtdbClient.getList("stok_gudang")
@@ -197,11 +201,11 @@ class StokRepository(
                 hargaTotalMasuk = item.hargaTotal
             )
 
-            // Update bahan AVG price
+            // Update bahan AVG price (AES-encrypted)
             RtdbClient.updateRecord(
                 "bahan",
                 b.id,
-                mapOf("harga_rata_rata" to newAvg, "updated_at" to now)
+                mapOf("harga_rata_rata" to AesCryptoHelper.encryptDouble(newAvg), "updated_at" to now)
             )
 
             // Update stok_gudang (no auto-repacking)
@@ -319,7 +323,7 @@ class StokRepository(
         tujuanEksternal: String?,
         catatan: String?,
         items: List<BarangKeluarInputItem>
-    ) {
+    ) = stokMutex.withLock {
         require(items.isNotEmpty()) { "Minimal 1 bahan keluar wajib dipilih" }
         if (titikTujuan == TitikStok.EKSTERNAL) {
             require(user.isAdminOrOwner) { "Transfer eksternal hanya dapat dilakukan oleh Admin/Owner" }
@@ -493,7 +497,7 @@ class StokRepository(
         requestedMetode: String, // hitung_manual | carry_forward
         itemCounts: Map<String, Double>,
         catatan: String
-    ): Boolean {
+    ): Boolean = stokMutex.withLock {
         require(titik == TitikStok.BAR || titik == TitikStok.KITCHEN) { "Titik opname harus Bar atau Kitchen" }
 
         val shift = resolveShiftForOpname(user, activeShift, titik)
@@ -675,7 +679,7 @@ class StokRepository(
                 )
             }
         }
-        return !hasNewerOpname
+        !hasNewerOpname
     }
 
     private suspend fun resolveShiftForOpname(

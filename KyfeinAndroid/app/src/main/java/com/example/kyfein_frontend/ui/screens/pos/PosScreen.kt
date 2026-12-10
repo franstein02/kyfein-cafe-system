@@ -1,5 +1,6 @@
 package com.example.kyfein_frontend.ui.screens.pos
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -95,6 +96,7 @@ import com.example.kyfein_frontend.data.model.Transaksi
 import com.example.kyfein_frontend.data.remote.RtdbClient
 import com.example.kyfein_frontend.data.remote.SupabaseStorageClient
 import com.example.kyfein_frontend.ui.components.BillCheckerPreviewDialog
+import com.example.kyfein_frontend.ui.components.CameraXCaptureDialog
 import com.example.kyfein_frontend.ui.theme.KyfeinCard
 import com.example.kyfein_frontend.ui.theme.KyfeinColors
 import com.example.kyfein_frontend.ui.theme.KyfeinFormat
@@ -813,6 +815,10 @@ private fun PaymentCheckoutDialog(
     val qrisPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) qrisUri = uri
     }
+    var showQrisCameraX by remember { mutableStateOf(false) }
+    val qrisCamPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) showQrisCameraX = true
+    }
 
     val rawDiscount = discountText.toDoubleOrNull() ?: 0.0
     val diskonNominal = if (discountInPercent) {
@@ -920,12 +926,14 @@ private fun PaymentCheckoutDialog(
                         )
                     }
                     if (metode == "qris") {
-                        OutlinedButton(
-                            onClick = { qrisPicker.launch("image/*") },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(if (qrisUri != null) " Bukti QRIS Terpilih ✓" else " Lampirkan Bukti QRIS (Opsional)")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { qrisCamPerm.launch(Manifest.permission.CAMERA) }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" CameraX", fontSize = 11.5.sp)
+                            }
+                            OutlinedButton(onClick = { qrisPicker.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                                Text(if (qrisUri != null) "Bukti ✓" else "Galeri", fontSize = 11.5.sp)
+                            }
                         }
                     }
                 }
@@ -943,4 +951,16 @@ private fun PaymentCheckoutDialog(
             }
         }
     )
+
+    if (showQrisCameraX) {
+        CameraXCaptureDialog(
+            title = "Foto Bukti QRIS (CameraX)",
+            preferFrontCamera = false,
+            onDismiss = { showQrisCameraX = false },
+            onImageCaptured = { uri ->
+                qrisUri = uri
+                showQrisCameraX = false
+            }
+        )
+    }
 }

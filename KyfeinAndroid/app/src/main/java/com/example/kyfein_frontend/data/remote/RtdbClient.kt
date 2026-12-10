@@ -1,15 +1,18 @@
 package com.example.kyfein_frontend.data.remote
 
 import com.example.kyfein_frontend.BuildConfig
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.time.Instant
 import java.time.LocalDate
@@ -107,18 +110,19 @@ object RtdbClient {
         return out
     }
 
-    suspend fun getMap(node: String): Map<String, Map<String, Any?>> {
+    suspend fun getMap(node: String): Map<String, Map<String, Any?>> = withContext(Dispatchers.IO) {
         val snap = ref(node).get().await()
-        return snapshotToMap(snap)
+        snapshotToMap(snap)
     }
 
-    suspend fun getList(node: String): List<Map<String, Any?>> =
+    suspend fun getList(node: String): List<Map<String, Any?>> = withContext(Dispatchers.IO) {
         getMap(node).values.toList()
+    }
 
-    suspend fun getById(node: String, id: String): Map<String, Any?>? {
+    suspend fun getById(node: String, id: String): Map<String, Any?>? = withContext(Dispatchers.IO) {
         val snap = ref("$node/$id").get().await()
-        if (!snap.exists()) return null
-        val raw = snap.value as? Map<*, *> ?: return null
+        if (!snap.exists()) return@withContext null
+        val raw = snap.value as? Map<*, *> ?: return@withContext null
         val map = LinkedHashMap<String, Any?>()
         for ((k, v) in raw) {
             if (k != null) map[k.toString()] = v
@@ -126,18 +130,18 @@ object RtdbClient {
         if (!map.containsKey("id") || map["id"].toString().isBlank()) {
             map["id"] = id
         }
-        return map
+        map
     }
 
-    suspend fun setRecord(node: String, id: String, data: Map<String, Any?>) {
+    suspend fun setRecord(node: String, id: String, data: Map<String, Any?>): Unit = withContext(Dispatchers.IO) {
         ref("$node/$id").setValue(data).await()
     }
 
-    suspend fun updateRecord(node: String, id: String, data: Map<String, Any?>) {
+    suspend fun updateRecord(node: String, id: String, data: Map<String, Any?>): Unit = withContext(Dispatchers.IO) {
         ref("$node/$id").updateChildren(data).await()
     }
 
-    suspend fun deleteRecord(node: String, id: String) {
+    suspend fun deleteRecord(node: String, id: String): Unit = withContext(Dispatchers.IO) {
         ref("$node/$id").removeValue().await()
     }
 
@@ -165,6 +169,17 @@ object RtdbClient {
         val v = map[key]?.toString()?.trim()
         return if (v.isNullOrEmpty() || v.equals("null", ignoreCase = true)) null else v
     }
+
+    fun decStrOrNull(map: Map<String, Any?>, key: String): String? {
+        val raw = strOrNull(map, key) ?: return null
+        return AesCryptoHelper.decrypt(raw)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun decDbl(map: Map<String, Any?>, key: String, fallback: Double = 0.0): Double =
+        AesCryptoHelper.decryptDouble(map[key], fallback)
+
+    fun decDblOrNull(map: Map<String, Any?>, key: String): Double? =
+        AesCryptoHelper.decryptDoubleOrNull(map[key])
 
     fun dbl(map: Map<String, Any?>, key: String, fallback: Double = 0.0): Double {
         val v = map[key] ?: return fallback

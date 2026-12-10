@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.gms.google-services")
 }
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val geminiKey = (localProps.getProperty("GEMINI_API_KEY") ?: "").replace("\"", "")
 
 android {
     namespace = "com.example.kyfein_frontend"
@@ -48,6 +56,15 @@ android {
             "DEFAULT_QR_ORDER_ORIGIN",
             "\"https://kasir.cafe-kyfein.com\""
         )
+        buildConfigField(
+            "String",
+            "GEMINI_API_KEY",
+            "\"$geminiKey\""
+        )
+    }
+
+    androidResources {
+        noCompress += "tflite"
     }
 
     buildTypes {
@@ -111,11 +128,23 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.1")
 
-    // Firebase (RTDB, Auth, Messaging)
+    // Firebase (RTDB, Auth, Messaging, In-App Messaging, Analytics)
     implementation(platform("com.google.firebase:firebase-bom:34.5.0"))
     implementation("com.google.firebase:firebase-database")
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-inappmessaging-display")
+    implementation("com.google.firebase:firebase-analytics")
+
+    // Jetpack CameraX (In-App Live Camera for Selfie Absensi, Menu & QRIS Proof)
+    val cameraxVersion = "1.4.2"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+
+    // TensorFlow Lite (On-Device AI Stock Risk & Restock Prediction Model)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     // Google Play Services (GPS Location & Google Sign-In)
     implementation("com.google.android.gms:play-services-location:21.3.0")

@@ -27,15 +27,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Savings
@@ -87,6 +90,7 @@ import com.example.kyfein_frontend.data.model.PendingApprovalItem
 import com.example.kyfein_frontend.data.model.ShiftLaporanAktif
 import com.example.kyfein_frontend.data.model.StokMenipisItem
 import com.example.kyfein_frontend.ui.components.OnDutyGuard
+import com.example.kyfein_frontend.ui.screens.ai.AiAssistantScreen
 import com.example.kyfein_frontend.ui.screens.attendance.AdminAbsensiScreen
 import com.example.kyfein_frontend.ui.screens.attendance.AdminJadwalScreen
 import com.example.kyfein_frontend.ui.screens.attendance.KasirAbsensiScreen
@@ -101,6 +105,7 @@ import com.example.kyfein_frontend.ui.screens.reporting.ReportingScreen
 import com.example.kyfein_frontend.ui.screens.stok.CatatOpnameScreen
 import com.example.kyfein_frontend.ui.screens.stok.StokGudangScreen
 import com.example.kyfein_frontend.ui.screens.stok.StokOpnameHubScreen
+import com.example.kyfein_frontend.ui.screens.web.WebViewScreen
 import com.example.kyfein_frontend.ui.theme.KpiCard
 import com.example.kyfein_frontend.ui.theme.KyfeinCard
 import com.example.kyfein_frontend.ui.theme.KyfeinColors
@@ -108,6 +113,7 @@ import com.example.kyfein_frontend.ui.theme.KyfeinFormat
 import com.example.kyfein_frontend.ui.theme.StatusBadge
 import com.example.kyfein_frontend.viewmodel.AppContainer
 import com.example.kyfein_frontend.viewmodel.AppUiState
+import com.google.firebase.inappmessaging.FirebaseInAppMessaging
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -140,8 +146,15 @@ fun DashboardShell(
     val snackbar = remember { SnackbarHostState() }
 
     var activeRoute by remember { mutableStateOf("dashboard") }
+    var webViewMeja by remember { mutableStateOf("01") }
     var refreshTick by remember { mutableIntStateOf(0) }
     var pendingApprovalsCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(user.id) {
+        try {
+            FirebaseInAppMessaging.getInstance().triggerEvent("dashboard_opened")
+        } catch (_: Exception) {}
+    }
 
     val navGroups = remember(user.role, appState.effectiveWorkArea) {
         if (user.isAdminOrOwner) {
@@ -195,6 +208,15 @@ fun DashboardShell(
                         NavItem("rep_pengeluaran", "Catat Pengeluaran"),
                         NavItem("pengeluaran_internal", "Pengeluaran Internal"),
                         NavItem("rep_kategori", "Kategori Biaya")
+                    )
+                ),
+                NavGroup(
+                    "AI, Web & Keamanan",
+                    listOf(
+                        NavItem("ai_gemini", "Asisten Gemini AI (LLM)"),
+                        NavItem("ai_tflite", "Prediksi Stok (TFLite)"),
+                        NavItem("webview_order", "Web Order Meja (WebView)"),
+                        NavItem("ai_security", "AES-256 & In-App Msg")
                     )
                 )
             )
@@ -252,6 +274,14 @@ fun DashboardShell(
                     NavItem("kasir_jadwal", "Jadwal Kerja Saya"),
                     NavItem("kasir_izin", "Pengajuan Izin & Off"),
                     NavItem("kasir_absensi", "Absensi Masuk & Pulang")
+                )
+            )
+            groups += NavGroup(
+                "AI, Web & Keamanan",
+                listOf(
+                    NavItem("webview_order", "Web Order Meja (WebView)"),
+                    NavItem("ai_tflite", "Prediksi Stok (TFLite)"),
+                    NavItem("ai_security", "AES-256 & In-App Msg")
                 )
             )
             groups
@@ -443,7 +473,13 @@ fun DashboardShell(
                     ) {
                         TransaksiScreen(container, appState, refreshTick)
                     }
-                    "qr_meja" -> QrMejaScreen(container)
+                    "qr_meja" -> QrMejaScreen(
+                        container = container,
+                        onPreviewWebOrder = { meja ->
+                            webViewMeja = meja
+                            navigateTo("webview_order")
+                        }
+                    )
                     "kds_kitchen" -> OnDutyGuard(
                         appState = appState,
                         featureName = "Checker Kitchen",
@@ -528,6 +564,10 @@ fun DashboardShell(
                     ) {
                         PengeluaranInternalScreen(container, appState, refreshTick)
                     }
+                    "ai_gemini" -> AiAssistantScreen(container, initialTab = 0)
+                    "ai_tflite" -> AiAssistantScreen(container, initialTab = 1)
+                    "ai_security" -> AiAssistantScreen(container, initialTab = 2)
+                    "webview_order" -> WebViewScreen(container, initialMeja = webViewMeja)
                 }
             }
         }
@@ -775,6 +815,53 @@ private fun DashboardHomeContent(
                                     KyfeinColors.ErrorBadgeText
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Quick Hub: AI (Gemini & TFLite), WebView & AES Security
+            item {
+                KyfeinCard(contentPadding = 14) {
+                    Text("Pintasan AI, WebView & Keamanan", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onNavigate("ai_gemini", false) },
+                            colors = ButtonDefaults.buttonColors(containerColor = KyfeinColors.Primary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Gemini AI", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { onNavigate("ai_tflite", false) },
+                            colors = ButtonDefaults.buttonColors(containerColor = KyfeinColors.Secondary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Prediksi TFLite", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onNavigate("webview_order", false) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Web Order", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onNavigate("ai_security", false) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" AES & FIAM", fontSize = 12.sp)
                         }
                     }
                 }

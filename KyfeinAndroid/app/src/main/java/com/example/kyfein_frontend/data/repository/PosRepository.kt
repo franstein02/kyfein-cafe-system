@@ -11,10 +11,15 @@ import com.example.kyfein_frontend.data.model.ShiftLaporanAktif
 import com.example.kyfein_frontend.data.model.Transaksi
 import com.example.kyfein_frontend.data.model.TransaksiDetail
 import com.example.kyfein_frontend.data.remote.RtdbClient
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -24,6 +29,7 @@ class PosRepository(
     private val masterDataRepo: MasterDataRepository
 ) {
     private val compactDateFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
+    private val trxMutex = Mutex()
 
     // ── Shift Lock Check (`is_transaksi_locked`) ────────────────────────────
 
@@ -101,7 +107,7 @@ class PosRepository(
         catatanPesanan: String?,
         pesananMejaId: String?,
         fotoBuktiQrisId: String? = null
-    ): Transaksi {
+    ): Transaksi = trxMutex.withLock {
         require(cartItems.isNotEmpty()) { "Keranjang belanja tidak boleh kosong" }
         val cleanMetode = metodeBayar.lowercase()
         require(cleanMetode in setOf("cash", "qris", "debit")) { "Metode pembayaran tidak valid" }
@@ -213,9 +219,9 @@ class PosRepository(
                 "subtotal_harga" to subtotalHarga,
                 "diskon" to cleanDiskon,
                 "total_harga" to totalHarga,
-                "uang_diterima" to finalUangDiterima,
-                "kembalian" to finalKembalian,
-                "catatan_pesanan" to resolvedCatatan,
+                "uang_diterima" to AesCryptoHelper.encryptDouble(finalUangDiterima),
+                "kembalian" to AesCryptoHelper.encryptDouble(finalKembalian),
+                "catatan_pesanan" to AesCryptoHelper.encrypt(resolvedCatatan),
                 "pesanan_meja_id" to pesananMejaId,
                 "foto_bukti_qris_id" to fotoBuktiQrisId,
                 "status" to "selesai",
@@ -238,13 +244,13 @@ class PosRepository(
                     "area_produksi" to d.areaProduksi,
                     "qty" to d.qty,
                     "harga_satuan" to d.hargaSatuan,
-                    "hpp_satuan" to d.hppSatuan,
-                    "catatan" to d.catatan,
+                    "hpp_satuan" to AesCryptoHelper.encryptDouble(d.hppSatuan),
+                    "catatan" to AesCryptoHelper.encrypt(d.catatan),
                     "subtotal" to d.subtotal,
                     "status_item" to d.statusItem,
                     "nomor_transaksi" to d.nomorTransaksi,
                     "nomor_meja" to d.nomorMeja,
-                    "catatan_pesanan" to d.catatanPesanan,
+                    "catatan_pesanan" to AesCryptoHelper.encrypt(d.catatanPesanan),
                     "nama_kasir" to d.namaKasir,
                     "waktu_transaksi" to d.waktuTransaksi
                 )
@@ -264,7 +270,7 @@ class PosRepository(
             )
         }
 
-        return Transaksi(
+        Transaksi(
             id = trxId,
             jadwalShiftId = shift.id,
             kasirId = user.id,
@@ -341,17 +347,24 @@ class PosRepository(
 
     // ── Transaction History & Void ──────────────────────────────────────────
 
-    suspend fun listTransaksi(tanggal: String? = null): List<Transaksi> {
-        val trxRaw = RtdbClient.getList("transaksi")
-        val detRaw = RtdbClient.getList("transaksi_detail")
-        val menuMap = RtdbClient.getMap("menu")
-        val katMap = RtdbClient.getMap("kategori_menu")
-        val karyawanMap = RtdbClient.getMap("karyawan")
-        val fotoMap = RtdbClient.getMap("foto")
+    suspend fun listTransaksi(tanggal: String? = null): List<Transaksi> = coroutineScope {
+        val trxD = async(Dispatchers.IO) { RtdbClient.getList("transaksi") }
+        val detD = async(Dispatchers.IO) { RtdbClient.getList("transaksi_detail") }
+        val menuD = async(Dispatchers.IO) { RtdbClient.getMap("menu") }
+        val katD = async(Dispatchers.IO) { RtdbClient.getMap("kategori_menu") }
+        val karD = async(Dispatchers.IO) { RtdbClient.getMap("karyawan") }
+        val fotoD = async(Dispatchers.IO) { RtdbClient.getMap("foto") }
+
+        val trxRaw = trxD.await()
+        val detRaw = detD.await()
+        val menuMap = menuD.await()
+        val katMap = katD.await()
+        val karyawanMap = karD.await()
+        val fotoMap = fotoD.await()
 
         val detByTrx = detRaw.groupBy { RtdbClient.str(it, "transaksi_id") }
 
-        return trxRaw.mapNotNull { m ->
+        trxRaw.mapNotNull { m ->
             val waktu = RtdbClient.str(m, "waktu_transaksi", RtdbClient.str(m, "created_at"))
             if (!tanggal.isNullOrBlank()) {
                 val d = RtdbClient.parseLocalDate(waktu)?.format(RtdbClient.dateFmt)
@@ -364,7 +377,7 @@ class PosRepository(
             }
             val nomorTrx = RtdbClient.str(m, "nomor_transaksi")
             val nomorMeja = RtdbClient.strOrNull(m, "nomor_meja")
-            val catatanPesanan = RtdbClient.strOrNull(m, "catatan_pesanan")
+            val catatanPesanan = RtdbClient.decStrOrNull(m, "catatan_pesanan")
             val fotoQrisId = RtdbClient.strOrNull(m, "foto_bukti_qris_id")
             val fotoQrisUrl = fotoQrisId?.let { id ->
                 if (id.startsWith("http")) id else fotoMap[id]?.let { RtdbClient.strOrNull(it, "supabase_url") }
@@ -390,8 +403,8 @@ class PosRepository(
                     areaProduksi = area.lowercase(),
                     qty = RtdbClient.intVal(dm, "qty", 1),
                     hargaSatuan = RtdbClient.dbl(dm, "harga_satuan", 0.0),
-                    hppSatuan = RtdbClient.dbl(dm, "hpp_satuan", 0.0),
-                    catatan = RtdbClient.strOrNull(dm, "catatan"),
+                    hppSatuan = RtdbClient.decDbl(dm, "hpp_satuan", 0.0),
+                    catatan = RtdbClient.decStrOrNull(dm, "catatan"),
                     subtotal = RtdbClient.dbl(dm, "subtotal", 0.0),
                     statusItem = RtdbClient.str(dm, "status_item", "menunggu"),
                     nomorTransaksi = nomorTrx,
@@ -417,8 +430,8 @@ class PosRepository(
                 subtotalHarga = subtotal,
                 diskon = diskon,
                 totalHarga = total,
-                uangDiterima = RtdbClient.dblOrNull(m, "uang_diterima"),
-                kembalian = RtdbClient.dblOrNull(m, "kembalian"),
+                uangDiterima = RtdbClient.decDblOrNull(m, "uang_diterima"),
+                kembalian = RtdbClient.decDblOrNull(m, "kembalian"),
                 catatanPesanan = catatanPesanan,
                 pesananMejaId = RtdbClient.strOrNull(m, "pesanan_meja_id"),
                 fotoBuktiQrisId = fotoQrisId,
@@ -431,7 +444,7 @@ class PosRepository(
         }.sortedByDescending { it.waktuTransaksi }
     }
 
-    suspend fun voidTransaksi(user: Karyawan, transaksiId: String) {
+    suspend fun voidTransaksi(user: Karyawan, transaksiId: String) = trxMutex.withLock {
         val trxMap = RtdbClient.getById("transaksi", transaksiId)
             ?: throw IllegalArgumentException("Transaksi tidak ditemukan")
         require(RtdbClient.str(trxMap, "status") != "dibatalkan") {
@@ -581,13 +594,13 @@ class PosRepository(
                     areaProduksi = itemArea,
                     qty = RtdbClient.intVal(dm, "qty", 1),
                     hargaSatuan = RtdbClient.dbl(dm, "harga_satuan", 0.0),
-                    hppSatuan = RtdbClient.dbl(dm, "hpp_satuan", 0.0),
-                    catatan = RtdbClient.strOrNull(dm, "catatan"),
+                    hppSatuan = RtdbClient.decDbl(dm, "hpp_satuan", 0.0),
+                    catatan = RtdbClient.decStrOrNull(dm, "catatan"),
                     subtotal = RtdbClient.dbl(dm, "subtotal", 0.0),
                     statusItem = RtdbClient.str(dm, "status_item", "menunggu").lowercase(),
                     nomorTransaksi = RtdbClient.str(trx, "nomor_transaksi"),
                     nomorMeja = RtdbClient.strOrNull(trx, "nomor_meja"),
-                    catatanPesanan = RtdbClient.strOrNull(trx, "catatan_pesanan"),
+                    catatanPesanan = RtdbClient.decStrOrNull(trx, "catatan_pesanan"),
                     namaKasir = namaKasir,
                     waktuTransaksi = RtdbClient.str(trx, "waktu_transaksi", RtdbClient.str(trx, "created_at"))
                 )

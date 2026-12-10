@@ -2,9 +2,12 @@ package com.example.kyfein_frontend
 
 import com.example.kyfein_frontend.data.model.CartItem
 import com.example.kyfein_frontend.data.model.MenuItemModel
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
+import com.example.kyfein_frontend.service.TfliteStockPredictor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -113,5 +116,55 @@ class BusinessMathTest {
         // Legacy plaintext fallback
         assertTrue(BusinessMath.verifyPassword("123456", "123456"))
         assertFalse(BusinessMath.verifyPassword("000000", "123456"))
+    }
+
+    @Test
+    fun aesCrypto_roundTripRandomIvAndLegacyFallback() {
+        val plain = "081234567890 - Tanpa Gula"
+        val enc1 = AesCryptoHelper.encrypt(plain)!!
+        val enc2 = AesCryptoHelper.encrypt(plain)!!
+
+        assertTrue(AesCryptoHelper.isEncrypted(enc1))
+        assertNotEquals("Each AES-GCM encryption must use a fresh random IV", enc1, enc2)
+        assertEquals(plain, AesCryptoHelper.decrypt(enc1))
+        assertEquals(plain, AesCryptoHelper.decrypt(enc2))
+
+        // Double encryption/decryption roundtrip
+        val encVal = AesCryptoHelper.encryptDouble(45750.5)!!
+        assertTrue(AesCryptoHelper.isEncrypted(encVal))
+        assertEquals(45750.5, AesCryptoHelper.decryptDouble(encVal), 0.001)
+
+        // Backward compatibility with legacy unencrypted Firebase RTDB values
+        assertEquals("legacy_plain_note", AesCryptoHelper.decrypt("legacy_plain_note"))
+        assertEquals(12500.0, AesCryptoHelper.decryptDouble(12500.0), 0.001)
+        assertEquals(8500.0, AesCryptoHelper.decryptDouble("8500"), 0.001)
+    }
+
+    @Test
+    fun tfliteFeatureVector_normalizesWithinUnitBounds() {
+        val critical = TfliteStockPredictor.buildFeatureVector(
+            totalStok = 50.0,
+            batasMinimum = 500.0,
+            dailyUsage = 80.0,
+            menuCount = 6,
+            avgPrice = 100.0,
+            lastPrice = 130.0
+        )
+        val healthy = TfliteStockPredictor.buildFeatureVector(
+            totalStok = 2000.0,
+            batasMinimum = 500.0,
+            dailyUsage = 50.0,
+            menuCount = 2,
+            avgPrice = 100.0,
+            lastPrice = 95.0
+        )
+
+        assertEquals(5, critical.size)
+        assertEquals(5, healthy.size)
+        critical.forEach { v -> assertTrue("Feature $v out of [0,1]", v in 0f..1f) }
+        healthy.forEach { v -> assertTrue("Feature $v out of [0,1]", v in 0f..1f) }
+        assertTrue("Critical stock ratio must be smaller than healthy", critical[0] < healthy[0])
+        assertTrue("Critical usage pressure must exceed healthy", critical[1] > healthy[1])
+        assertTrue("Critical days of cover must be smaller than healthy", critical[2] < healthy[2])
     }
 }

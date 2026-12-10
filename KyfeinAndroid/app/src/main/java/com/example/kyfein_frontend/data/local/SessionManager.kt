@@ -124,6 +124,15 @@ class SessionManager(context: Context) {
             .apply()
     }
 
+    // ── Gemini AI API Key (EncryptedSharedPreferences) ──────────────────────
+    fun getGeminiApiKey(): String =
+        securePrefs.getString(KEY_GEMINI_API, null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.GEMINI_API_KEY
+
+    fun saveGeminiApiKey(apiKey: String) {
+        securePrefs.edit().putString(KEY_GEMINI_API, apiKey.trim()).apply()
+    }
+
     companion object {
         private const val KEY_ID = "karyawan_id"
         private const val KEY_ROLE = "role"
@@ -136,5 +145,6 @@ class SessionManager(context: Context) {
         private const val KEY_QR_ORIGIN = "qr_meja_server_origin"
         private const val KEY_NOTIFICATIONS = "notifications"
         private const val KEY_HAS_UNREAD = "notifications_unread"
+        private const val KEY_GEMINI_API = "gemini_api_key"
     }
 }

@@ -1,7 +1,7 @@
 package com.example.kyfein_frontend.ui.screens.attendance
 
 import android.Manifest
-import android.content.Context
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,12 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,12 +53,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.kyfein_frontend.data.model.AbsensiStatusToday
 import com.example.kyfein_frontend.data.remote.SupabaseStorageClient
 import com.example.kyfein_frontend.domain.BusinessMath
 import com.example.kyfein_frontend.service.LocationHelper
+import com.example.kyfein_frontend.service.OsmRouteResult
+import com.example.kyfein_frontend.service.OsmRoutingHelper
+import com.example.kyfein_frontend.ui.components.CameraXCaptureDialog
 import com.example.kyfein_frontend.ui.theme.EmptyStateCard
 import com.example.kyfein_frontend.ui.theme.KyfeinCard
 import com.example.kyfein_frontend.ui.theme.KyfeinColors
@@ -66,14 +70,13 @@ import com.example.kyfein_frontend.ui.theme.StatusBadge
 import com.example.kyfein_frontend.viewmodel.AppContainer
 import com.example.kyfein_frontend.viewmodel.AppUiState
 import kotlinx.coroutines.launch
-import java.io.File
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
-
-fun createTempCameraUri(context: Context): Uri {
-    val dir = File(context.cacheDir, "images").apply { mkdirs() }
-    val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
-    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-}
 
 @Composable
 fun KasirAbsensiScreen(
@@ -92,8 +95,9 @@ fun KasirAbsensiScreen(
     var status by remember { mutableStateOf(AbsensiStatusToday()) }
     var currentLat by remember { mutableStateOf<Double?>(null) }
     var currentLng by remember { mutableStateOf<Double?>(null) }
+    var routeResult by remember { mutableStateOf<OsmRouteResult?>(null) }
     var selfieUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var showCameraX by remember { mutableStateOf(false) }
 
     fun fetchLocation() {
         scope.launch {
@@ -114,18 +118,9 @@ fun KasirAbsensiScreen(
         else scope.launch { snackbar.showSnackbar("Izin lokasi diperlukan untuk absensi GPS") }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok && pendingCameraUri != null) selfieUri = pendingCameraUri
-    }
-
     val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            val uri = createTempCameraUri(context)
-            pendingCameraUri = uri
-            cameraLauncher.launch(uri)
-        } else {
-            scope.launch { snackbar.showSnackbar("Izin kamera diperlukan untuk foto selfie absen") }
-        }
+        if (granted) showCameraX = true
+        else scope.launch { snackbar.showSnackbar("Izin kamera diperlukan untuk CameraX selfie absen") }
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -149,6 +144,18 @@ fun KasirAbsensiScreen(
     LaunchedEffect(refreshTick) {
         loadStatus()
         locPermLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    // Fetch live OpenStreetMap OSRM driving/walking route polyline whenever GPS updates
+    LaunchedEffect(currentLat, currentLng, status.lokasiCafe) {
+        val lat = currentLat ?: return@LaunchedEffect
+        val lng = currentLng ?: return@LaunchedEffect
+        routeResult = OsmRoutingHelper.fetchRoute(
+            startLat = lat,
+            startLng = lng,
+            endLat = status.lokasiCafe.latitude,
+            endLng = status.lokasiCafe.longitude
+        )
     }
 
     val distanceMeters = remember(currentLat, currentLng, status.lokasiCafe) {
@@ -175,7 +182,7 @@ fun KasirAbsensiScreen(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // GPS Geofence Status Card
+                // GPS Geofence + OpenStreetMaps Live Route Map Card (Marker + Polygon + Polyline Routing)
                 item {
                     KyfeinCard(
                         borderColor = if (inRadius) KyfeinColors.Success else KyfeinColors.Warning,
@@ -186,15 +193,15 @@ fun KasirAbsensiScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = if (inRadius) KyfeinColors.Success else KyfeinColors.WarningDark)
                                 Column {
-                                    Text("Status Lokasi GPS", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("Peta Geofence & Rute OSM", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                     Text(
                                         when {
                                             distanceMeters == null -> "Mencari koordinat GPS..."
                                             inRadius -> "Dalam radius cafe (${String.format(Locale.US, "%.1f", distanceMeters)}m / ${status.lokasiCafe.radiusMeter.toInt()}m)"
-                                            else -> "Di luar radius cafe (${String.format(Locale.US, "%.1f", distanceMeters)}m > ${status.lokasiCafe.radiusMeter.toInt()}m)"
+                                            else -> "Di luar radius (${String.format(Locale.US, "%.1f", distanceMeters)}m > ${status.lokasiCafe.radiusMeter.toInt()}m)"
                                         },
                                         fontSize = 12.sp,
                                         color = if (inRadius) KyfeinColors.SuccessDark else KyfeinColors.ErrorDark
@@ -208,6 +215,83 @@ fun KasirAbsensiScreen(
                                 Text(" GPS", fontSize = 11.5.sp)
                             }
                         }
+
+                        routeResult?.let { rt ->
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Route, contentDescription = null, tint = KyfeinColors.InfoBlue, modifier = Modifier.size(16.dp))
+                                Text(
+                                    "${if (rt.isRoadRoute) "Rute Jalan OSRM" else "Garis Lurus"}: ${String.format(Locale.US, "%.0f", rt.distanceMeters)} m · Estimasi ±${String.format(Locale.US, "%.0f", rt.durationMinutes)} menit",
+                                    fontSize = 11.5.sp,
+                                    color = KyfeinColors.InfoBlue,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        // Embedded Interactive OSMDroid Map: Cafe Marker + Radius Polygon + User Marker + Routing Polyline
+                        val cafePoint = GeoPoint(status.lokasiCafe.latitude, status.lokasiCafe.longitude)
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            factory = { ctx ->
+                                MapView(ctx).apply {
+                                    setTileSource(TileSourceFactory.MAPNIK)
+                                    setMultiTouchControls(true)
+                                    controller.setZoom(16.5)
+                                    controller.setCenter(cafePoint)
+                                }
+                            },
+                            update = { mv ->
+                                mv.overlays.clear()
+                                // 1. Geofence Area Polygon
+                                val geofencePolygon = Polygon().apply {
+                                    points = Polygon.pointsAsCircle(cafePoint, status.lokasiCafe.radiusMeter.coerceAtLeast(15.0))
+                                    fillPaint.color = AndroidColor.argb(45, 27, 67, 50)
+                                    outlinePaint.color = AndroidColor.rgb(27, 67, 50)
+                                    outlinePaint.strokeWidth = 3f
+                                }
+                                mv.overlays.add(geofencePolygon)
+
+                                // 2. Routing Polyline (Employee -> Cafe)
+                                routeResult?.let { rt ->
+                                    if (rt.points.size >= 2) {
+                                        val polyline = Polyline().apply {
+                                            setPoints(rt.points)
+                                            outlinePaint.color = AndroidColor.rgb(37, 99, 235)
+                                            outlinePaint.strokeWidth = 7f
+                                        }
+                                        mv.overlays.add(polyline)
+                                    }
+                                }
+
+                                // 3. Cafe Marker
+                                val cafeMarker = Marker(mv).apply {
+                                    position = cafePoint
+                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                    title = "Kyfein Cafe (Radius ${status.lokasiCafe.radiusMeter.toInt()}m)"
+                                }
+                                mv.overlays.add(cafeMarker)
+
+                                // 4. Employee GPS Marker
+                                if (currentLat != null && currentLng != null) {
+                                    val userPt = GeoPoint(currentLat!!, currentLng!!)
+                                    val userMarker = Marker(mv).apply {
+                                        position = userPt
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                        title = "Posisi Anda Saat Ini"
+                                    }
+                                    mv.overlays.add(userMarker)
+                                    mv.controller.setCenter(userPt)
+                                } else {
+                                    mv.controller.setCenter(cafePoint)
+                                }
+                                mv.invalidate()
+                            }
+                        )
                     }
                 }
 
@@ -294,15 +378,14 @@ fun KasirAbsensiScreen(
                                     ) {
                                         if (isBusy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                                         else {
-                                            Icon(Icons.Default.Logout, contentDescription = null)
+                                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                                             Text(" Absen Pulang Sekarang", fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
 
                                 else -> {
-                                    // Check-In Form: Selfie -> Supabase Storage absensi/ + GPS
-                                    Text("Ambil Foto Selfie Absen Masuk (Upload ke Supabase)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("Ambil Foto Selfie Absen Masuk (CameraX → Supabase)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                     Spacer(Modifier.height(8.dp))
                                     selfieUri?.let { uri ->
                                         AsyncImage(
@@ -314,17 +397,18 @@ fun KasirAbsensiScreen(
                                         Spacer(Modifier.height(8.dp))
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
+                                        Button(
                                             onClick = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = KyfeinColors.Primary),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(" Kamera Selfie")
+                                            Text(" CameraX Selfie", fontSize = 12.sp)
                                         }
                                         OutlinedButton(
                                             onClick = { galleryLauncher.launch("image/*") },
                                             modifier = Modifier.weight(1f)
-                                        ) { Text("Dari Galeri") }
+                                        ) { Text("Dari Galeri", fontSize = 12.sp) }
                                     }
 
                                     Spacer(Modifier.height(12.dp))
@@ -339,7 +423,7 @@ fun KasirAbsensiScreen(
                                                 return@Button
                                             }
                                             if (uri == null) {
-                                                scope.launch { snackbar.showSnackbar("Ambil foto selfie terlebih dahulu") }
+                                                scope.launch { snackbar.showSnackbar("Ambil foto selfie CameraX terlebih dahulu") }
                                                 return@Button
                                             }
                                             scope.launch {
@@ -382,5 +466,17 @@ fun KasirAbsensiScreen(
                 }
             }
         }
+    }
+
+    if (showCameraX) {
+        CameraXCaptureDialog(
+            title = "Selfie Absensi Masuk",
+            preferFrontCamera = true,
+            onDismiss = { showCameraX = false },
+            onImageCaptured = { uri ->
+                selfieUri = uri
+                showCameraX = false
+            }
+        )
     }
 }

@@ -10,10 +10,13 @@ Branch `firebase` adalah versi **100% Native Android Kotlin (Jetpack Compose + M
 
 - **Aplikasi Android (`KyfeinAndroid/`):** 100% Kotlin + Jetpack Compose + Material 3 (AGP `9.1.0`, Gradle `9.3.1`, minSdk `24`, targetSdk `35`).
 - **Database & Realtime:** Firebase Realtime Database (`https://pml07-df81c-default-rtdb.asia-southeast1.firebasedatabase.app`) untuk seluruh data transaksi, KDS Checker realtime, Pesanan Meja QR realtime, stok/opname, jadwal/absensi, master data, dan pelaporan keuangan.
-- **Autentikasi & Push Notification:** Firebase Auth (Email/Password + Google Sign-In, dengan fallback verifikasi BCrypt & plaintext RTDB) dan Firebase Cloud Messaging (FCM).
-- **Penyimpanan Foto:** Supabase Storage (bucket `Storage`, folder `menu/` untuk foto menu dan `absensi/` untuk selfie absensi, bukti izin, & bukti QRIS) dengan kompresi otomatis EXIF-aware JPEG <= 1280px.
+- **Autentikasi & Messaging:** Firebase Auth (Email/Password + Google Sign-In, dengan fallback verifikasi BCrypt & plaintext RTDB), Firebase Cloud Messaging (FCM), dan Firebase In-App Messaging (FIAM).
+- **Penyimpanan Foto & Kamera:** Supabase Storage (bucket `Storage`, folder `menu/` untuk foto menu dan `absensi/` untuk selfie absensi, bukti izin, & bukti QRIS) + **Jetpack CameraX** in-app live preview, switch kamera, dan kontrol flash.
+- **Keamanan & Konkurensi:** Enkripsi/Dekripsi **AES-256-GCM** (`AesCryptoHelper`) pada data sensitif master & transaksi di Firebase RTDB, serta **Kotlin Coroutines (`Dispatchers.IO`/`Default`, `async/await` paralel, & `Mutex`)** untuk seluruh operasi CRUD.
+- **Peta, Geofencing & Routing:** OpenStreetMap (`osmdroid`) + Nominatim search + Marker + Polygon radius geofence + Polyline rute jalan (OSRM) + FusedLocationProviderClient + validasi jarak Haversine.
+- **Aplikasi Web Terintegrasi & WebView:** Web Self-Order Customer (`web_order/index.html` & `assets/web_order.html`) terhubung langsung ke Firebase RTDB (`/menu`, `/kategori_menu`, `/pesanan_meja`) serta dapat diakses melalui **Android WebView** bawaan aplikasi.
+- **AI On-Device & LLM:** **TensorFlow Lite** (`assets/kyfein_stock_risk_model.tflite`) untuk prediksi risiko stok/restock bahan baku secara on-device, serta **Gemini AI (LLM)** asisten analitik bisnis berbasis data live Firebase RTDB.
 - **Printing & QR:** Native Android `PdfDocument` + `PrintManager` (58mm/80mm Bill Customer, Checker Kitchen, dan A4 4-up QR Meja) + ZXing QR generator.
-- **Peta & Geofencing:** OpenStreetMap (`osmdroid`) + Nominatim search + FusedLocationProviderClient + validasi radius Haversine.
 
 ---
 
@@ -26,21 +29,25 @@ kyfein-cafe-firebase/
 │   │   ├── build.gradle.kts
 │   │   ├── google-services.json        # (lokal, di-ignore git)
 │   │   └── src/
+│   │       ├── main/assets/
+│   │       │   ├── kyfein_stock_risk_model.tflite  # Model AI TensorFlow Lite prediksi risiko stok
+│   │       │   └── web_order.html                  # Web Self-Order Customer live Firebase RTDB
 │   │       ├── main/java/com/example/kyfein_frontend/
 │   │       │   ├── data/model/         # Core, POS/KDS, Stok/Opname, Reporting models
-│   │       │   ├── data/remote/        # RtdbClient (Firebase RTDB) & SupabaseStorageClient
+│   │       │   ├── data/remote/        # RtdbClient (Firebase RTDB + Coroutines) & SupabaseStorageClient
 │   │       │   ├── data/local/         # SessionManager (EncryptedSharedPreferences) & FCM
-│   │       │   ├── data/repository/    # Auth, MasterData, Attendance, Pos, Stok, Reporting
-│   │       │   ├── domain/             # BusinessMath (Haversine, Addon, AVG HPP, BOM Audit, Pro-Rata)
-│   │       │   ├── service/            # ThermalPrintService (PDF/PrintManager/ZXing) & LocationHelper
+│   │       │   ├── data/repository/    # Auth, MasterData, Attendance, Pos, Stok, Reporting (AES + Mutex)
+│   │       │   ├── domain/             # BusinessMath & AesCryptoHelper (AES-256-GCM)
+│   │       │   ├── service/            # ThermalPrint, Location, OsmRouting, TfliteStockPredictor, GeminiAi
 │   │       │   ├── viewmodel/          # AppContainer & AppViewModel
-│   │       │   └── ui/                 # Theme, OnDutyGuard, BillCheckerPreviewDialog, MapLokasiPickerDialog,
+│   │       │   └── ui/                 # Theme, OnDutyGuard, CameraXCaptureDialog, BillChecker, MapPicker,
 │   │       │                           # Login, Dashboard, POS, Transaksi, QR Meja, KDS, Stok, Opname,
-│   │       │                           # Absensi, Jadwal, Master Data, Reporting, Pengeluaran Internal, Notifications
+│   │       │                           # Absensi, Jadwal, Master Data, Reporting, AI Assistant, WebView, Notif
 │   │       └── test/java/com/example/kyfein_frontend/
-│   │           └── BusinessMathTest.kt # Unit tests logika bisnis & rumus keuangan/stok
+│   │           └── BusinessMathTest.kt # Unit tests logika bisnis, AES-256-GCM & fitur TFLite
 │   ├── build.gradle.kts
 │   └── settings.gradle.kts
+├── web_order/index.html                # Aplikasi Web Self-Order Customer terintegrasi Firebase RTDB
 ├── firebase_rtdb_rules.json            # Firebase RTDB Security & Index rules
 ├── firebase_rtdb_full_kyfein.json      # Export/seed lengkap RTDB
 └── Desian_sistem/                      # Diagram desain sistem (PlantUML)
@@ -71,3 +78,4 @@ kyfein-cafe-firebase/
 6. **Jadwal & Absensi:** Absensi GPS Haversine + Selfie Supabase (`absensi/`), Jadwal Karyawan, Request Off, Tukar Shift 2-Tahap (Konfirmasi Rekan -> Approval Admin + swap otomatis), Izin Terlambat & Tidak Masuk (+ bukti foto Supabase), Admin Penugasan Shift, Template Shift CRUD, Approval Center, Monitoring Absensi, dan Map Lokasi Picker OSMDroid.
 7. **Master Data:** Menu & Resep BOM (+ upload foto Supabase `menu/`), Kategori Menu, Master Bahan Baku (auto-init gudang & titik), Kelola Karyawan.
 8. **Reporting & Pengeluaran Internal:** Laba Rugi (Akrual) & Arus Kas Riil & Valuasi Stok, Proporsi Pengeluaran, Laporan Stok & Opname, Laporan Absensi & Perilaku, Catat Pengeluaran Operasional (Bulanan pro-rata & Mendadak + virtual Belanja Bahan), Kategori Biaya, HPP & Margin Menu + Monitor Harga AVG Bahan, serta Pengeluaran Internal (Menu Resmi & Racikan Custom BOM).
+9. **AI, WebView & Keamanan:** Asisten Gemini AI (LLM) dengan konteks bisnis live dari RTDB, Prediksi Risiko Stok On-Device dengan TensorFlow Lite, Web Self-Order Customer (`web_order/index.html`) + Android WebView terintegrasi, CameraX live capture, OpenStreetMaps Marker + Polygon + Routing Polyline, Enkripsi/Dekripsi AES-256-GCM Inspector, serta Firebase In-App Messaging.

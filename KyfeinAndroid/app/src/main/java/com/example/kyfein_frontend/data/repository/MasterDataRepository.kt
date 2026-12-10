@@ -8,7 +8,11 @@ import com.example.kyfein_frontend.data.model.MenuResep
 import com.example.kyfein_frontend.data.model.StokMenipisItem
 import com.example.kyfein_frontend.data.remote.RtdbClient
 import com.example.kyfein_frontend.data.remote.SupabaseStorageClient
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 class MasterDataRepository {
 
@@ -84,7 +88,7 @@ class MasterDataRepository {
                 area = RtdbClient.str(m, "area", "semua").lowercase(),
                 isiPerKemasan = RtdbClient.dbl(m, "isi_per_kemasan", 0.0),
                 stokMinimum = RtdbClient.dbl(m, "stok_minimum", 0.0),
-                hargaRataRata = RtdbClient.dbl(m, "harga_rata_rata", 0.0),
+                hargaRataRata = RtdbClient.decDbl(m, "harga_rata_rata", 0.0),
                 createdAt = RtdbClient.str(m, "created_at"),
                 updatedAt = RtdbClient.str(m, "updated_at")
             )
@@ -115,7 +119,7 @@ class MasterDataRepository {
                 "area" to cleanArea,
                 "isi_per_kemasan" to if (isiPerKemasan > 0) isiPerKemasan else null,
                 "stok_minimum" to stokMinimum.coerceAtLeast(0.0),
-                "harga_rata_rata" to hargaRataRata.coerceAtLeast(0.0),
+                "harga_rata_rata" to AesCryptoHelper.encryptDouble(hargaRataRata.coerceAtLeast(0.0)),
                 "created_at" to now,
                 "updated_at" to now
             )
@@ -163,7 +167,7 @@ class MasterDataRepository {
                 "area" to cleanArea,
                 "isi_per_kemasan" to if (isiPerKemasan > 0) isiPerKemasan else null,
                 "stok_minimum" to stokMinimum.coerceAtLeast(0.0),
-                "harga_rata_rata" to hargaRataRata.coerceAtLeast(0.0),
+                "harga_rata_rata" to AesCryptoHelper.encryptDouble(hargaRataRata.coerceAtLeast(0.0)),
                 "updated_at" to now
             )
         )
@@ -244,16 +248,22 @@ class MasterDataRepository {
 
     // ── Menu & Resep (BOM) ──────────────────────────────────────────────────
 
-    suspend fun listMenus(includeNonaktif: Boolean = true): List<MenuItemModel> {
-        val menusRaw = RtdbClient.getList("menu")
-        val katMap = RtdbClient.getMap("kategori_menu")
-        val resepRaw = RtdbClient.getList("menu_resep")
-        val bahanMap = RtdbClient.getMap("bahan")
-        val fotoMap = RtdbClient.getMap("foto")
+    suspend fun listMenus(includeNonaktif: Boolean = true): List<MenuItemModel> = coroutineScope {
+        val menusDeferred = async(Dispatchers.IO) { RtdbClient.getList("menu") }
+        val katDeferred = async(Dispatchers.IO) { RtdbClient.getMap("kategori_menu") }
+        val resepDeferred = async(Dispatchers.IO) { RtdbClient.getList("menu_resep") }
+        val bahanDeferred = async(Dispatchers.IO) { RtdbClient.getMap("bahan") }
+        val fotoDeferred = async(Dispatchers.IO) { RtdbClient.getMap("foto") }
+
+        val menusRaw = menusDeferred.await()
+        val katMap = katDeferred.await()
+        val resepRaw = resepDeferred.await()
+        val bahanMap = bahanDeferred.await()
+        val fotoMap = fotoDeferred.await()
 
         val resepByMenu = resepRaw.groupBy { RtdbClient.str(it, "menu_id") }
 
-        return menusRaw.map { m ->
+        menusRaw.map { m ->
             val id = RtdbClient.str(m, "id")
             val katId = RtdbClient.str(m, "kategori_id")
             val kat = katMap[katId]
@@ -446,7 +456,7 @@ class MasterDataRepository {
                 divisi = RtdbClient.strOrNull(m, "divisi"),
                 nama = RtdbClient.str(m, "nama"),
                 email = RtdbClient.str(m, "email"),
-                nomorHp = RtdbClient.strOrNull(m, "nomor_hp"),
+                nomorHp = RtdbClient.decStrOrNull(m, "nomor_hp"),
                 password = RtdbClient.str(m, "password"),
                 fotoProfileId = RtdbClient.strOrNull(m, "foto_profile_id"),
                 fcmToken = RtdbClient.strOrNull(m, "fcm_token"),
@@ -497,7 +507,7 @@ class MasterDataRepository {
                 "divisi" to cleanDivisi,
                 "nama" to cleanNama,
                 "email" to cleanEmail,
-                "nomor_hp" to cleanHp,
+                "nomor_hp" to AesCryptoHelper.encrypt(cleanHp),
                 "password" to hashed,
                 "status_aktif" to true,
                 "created_at" to now,
@@ -541,7 +551,7 @@ class MasterDataRepository {
             "nama" to cleanNama,
             "email" to cleanEmail,
             "divisi" to divisi.lowercase(),
-            "nomor_hp" to cleanHp,
+            "nomor_hp" to AesCryptoHelper.encrypt(cleanHp),
             "status_aktif" to statusAktif,
             "updated_at" to RtdbClient.nowLocalIso()
         )

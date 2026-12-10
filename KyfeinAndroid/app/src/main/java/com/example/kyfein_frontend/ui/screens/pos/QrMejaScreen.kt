@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,7 +54,10 @@ import com.example.kyfein_frontend.viewmodel.AppContainer
 import kotlinx.coroutines.launch
 
 @Composable
-fun QrMejaScreen(container: AppContainer) {
+fun QrMejaScreen(
+    container: AppContainer,
+    onPreviewWebOrder: ((String) -> Unit)? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -184,6 +188,17 @@ fun QrMejaScreen(container: AppContainer) {
                             ) {
                                 Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Text(" Cetak", fontSize = 11.sp)
+                            }
+                        }
+                        if (onPreviewWebOrder != null) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onPreviewWebOrder(meja) },
+                                contentPadding = PaddingValues(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text(" Buka di WebView", fontSize = 11.sp)
                             }
                         }
                     }

@@ -19,7 +19,11 @@ import com.example.kyfein_frontend.data.model.PengeluaranInternalItem
 import com.example.kyfein_frontend.data.model.PeriodProfitReport
 import com.example.kyfein_frontend.data.model.SalesChartPoint
 import com.example.kyfein_frontend.data.remote.RtdbClient
+import com.example.kyfein_frontend.domain.AesCryptoHelper
 import com.example.kyfein_frontend.domain.BusinessMath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -94,7 +98,7 @@ class ReportingRepository(
                 if (tipeFilter.isNotBlank() && tipe != tipeFilter) continue
                 val katId = RtdbClient.strOrNull(m, "kategori_id")
                 val namaPeng = RtdbClient.strOrNull(m, "nama_pengeluaran")
-                val ket = RtdbClient.strOrNull(m, "keterangan")
+                val ket = RtdbClient.decStrOrNull(m, "keterangan")
                 val namaKat = when {
                     !katId.isNullOrBlank() -> katMap[katId]?.nama ?: "Lainnya"
                     !namaPeng.isNullOrBlank() -> namaPeng
@@ -224,7 +228,7 @@ class ReportingRepository(
                 "nominal" to BusinessMath.round2(nominal),
                 "bulan" to finalBulan,
                 "tanggal" to finalTanggal,
-                "keterangan" to keterangan?.trim()?.takeIf { it.isNotEmpty() },
+                "keterangan" to AesCryptoHelper.encrypt(keterangan?.trim()?.takeIf { it.isNotEmpty() }),
                 "dicatat_oleh" to user.id,
                 "created_at" to RtdbClient.nowLocalIso()
             )
@@ -240,7 +244,7 @@ class ReportingRepository(
         require(nominal > 0.0) { "Nominal harus lebih dari 0" }
         val updates = mutableMapOf<String, Any?>(
             "nominal" to BusinessMath.round2(nominal),
-            "keterangan" to keterangan?.trim()?.takeIf { it.isNotEmpty() }
+            "keterangan" to AesCryptoHelper.encrypt(keterangan?.trim()?.takeIf { it.isNotEmpty() })
         )
         if (namaPengeluaran != null) {
             updates["nama_pengeluaran"] = namaPengeluaran.trim().takeIf { it.isNotEmpty() }
@@ -571,7 +575,7 @@ class ReportingRepository(
         for (d in trxDets) {
             val mId = RtdbClient.str(d, "menu_id")
             val qty = RtdbClient.intVal(d, "qty", 0)
-            val hpp = RtdbClient.dbl(d, "hpp_satuan", 0.0)
+            val hpp = RtdbClient.decDbl(d, "hpp_satuan", 0.0)
             soldQtyByMenu[mId] = (soldQtyByMenu[mId] ?: 0) + qty
             soldHppSumByMenu[mId] = (soldHppSumByMenu[mId] ?: 0.0) + qty * hpp
         }
@@ -759,31 +763,47 @@ class ReportingRepository(
         val tukarShift: List<Map<String, Any?>>
     )
 
-    private suspend fun loadAnalyticsSnapshot(): AnalyticsSnapshot {
-        val menus = masterDataRepo.listMenus(true).associateBy { it.id }
-        val bahans = masterDataRepo.listBahan()
-        val katPeng = listKategoriPengeluaran(true).associate { it.id to it.nama }
-        val karyawan = masterDataRepo.listKaryawan(true)
-        return AnalyticsSnapshot(
-            transaksi = RtdbClient.getList("transaksi"),
-            transaksiDetail = RtdbClient.getList("transaksi_detail"),
-            menus = menus,
-            bahans = bahans,
-            stokGudang = RtdbClient.getList("stok_gudang"),
-            stokTitik = RtdbClient.getList("stok_titik"),
-            barangMasuk = RtdbClient.getList("barang_masuk"),
-            barangMasukDetail = RtdbClient.getList("barang_masuk_detail"),
-            barangKeluar = RtdbClient.getList("barang_keluar"),
-            stokOpname = RtdbClient.getList("stok_opname"),
-            pengeluaran = RtdbClient.getList("pengeluaran"),
-            pengeluaranInternal = RtdbClient.getList("pengeluaran_internal"),
-            katPengeluaranMap = katPeng,
-            karyawan = karyawan,
-            jadwalShift = RtdbClient.getList("jadwal_shift"),
-            absensi = RtdbClient.getList("absensi"),
-            izinTelat = RtdbClient.getList("izin_telat"),
-            izinTidakMasuk = RtdbClient.getList("izin_tidak_masuk"),
-            tukarShift = RtdbClient.getList("tukar_shift")
+    private suspend fun loadAnalyticsSnapshot(): AnalyticsSnapshot = coroutineScope {
+        val menusD = async(Dispatchers.IO) { masterDataRepo.listMenus(true).associateBy { it.id } }
+        val bahansD = async(Dispatchers.IO) { masterDataRepo.listBahan() }
+        val katPengD = async(Dispatchers.IO) { listKategoriPengeluaran(true).associate { it.id to it.nama } }
+        val karD = async(Dispatchers.IO) { masterDataRepo.listKaryawan(true) }
+        val trxD = async(Dispatchers.IO) { RtdbClient.getList("transaksi") }
+        val trxDetD = async(Dispatchers.IO) { RtdbClient.getList("transaksi_detail") }
+        val sgD = async(Dispatchers.IO) { RtdbClient.getList("stok_gudang") }
+        val stD = async(Dispatchers.IO) { RtdbClient.getList("stok_titik") }
+        val bmD = async(Dispatchers.IO) { RtdbClient.getList("barang_masuk") }
+        val bmdD = async(Dispatchers.IO) { RtdbClient.getList("barang_masuk_detail") }
+        val bkD = async(Dispatchers.IO) { RtdbClient.getList("barang_keluar") }
+        val opD = async(Dispatchers.IO) { RtdbClient.getList("stok_opname") }
+        val pengD = async(Dispatchers.IO) { RtdbClient.getList("pengeluaran") }
+        val piD = async(Dispatchers.IO) { RtdbClient.getList("pengeluaran_internal") }
+        val jdwD = async(Dispatchers.IO) { RtdbClient.getList("jadwal_shift") }
+        val absD = async(Dispatchers.IO) { RtdbClient.getList("absensi") }
+        val izTD = async(Dispatchers.IO) { RtdbClient.getList("izin_telat") }
+        val izAD = async(Dispatchers.IO) { RtdbClient.getList("izin_tidak_masuk") }
+        val tsD = async(Dispatchers.IO) { RtdbClient.getList("tukar_shift") }
+
+        AnalyticsSnapshot(
+            transaksi = trxD.await(),
+            transaksiDetail = trxDetD.await(),
+            menus = menusD.await(),
+            bahans = bahansD.await(),
+            stokGudang = sgD.await(),
+            stokTitik = stD.await(),
+            barangMasuk = bmD.await(),
+            barangMasukDetail = bmdD.await(),
+            barangKeluar = bkD.await(),
+            stokOpname = opD.await(),
+            pengeluaran = pengD.await(),
+            pengeluaranInternal = piD.await(),
+            katPengeluaranMap = katPengD.await(),
+            karyawan = karD.await(),
+            jadwalShift = jdwD.await(),
+            absensi = absD.await(),
+            izinTelat = izTD.await(),
+            izinTidakMasuk = izAD.await(),
+            tukarShift = tsD.await()
         )
     }
 
@@ -833,7 +853,7 @@ class ReportingRepository(
         for (det in s.transaksiDetail) {
             if (RtdbClient.str(det, "transaksi_id") !in completedIds) continue
             val qty = RtdbClient.intVal(det, "qty", 0)
-            val hppSat = RtdbClient.dbl(det, "hpp_satuan", 0.0)
+            val hppSat = RtdbClient.decDbl(det, "hpp_satuan", 0.0)
             totalHpp += hppSat * qty
             val mId = RtdbClient.str(det, "menu_id")
             val menu = s.menus[mId]
@@ -1142,7 +1162,7 @@ class ReportingRepository(
         // Hourly chart for single day when chartMode == "jam"
         if (spanDays == 0L && chartMode == "jam") {
             val hppByTrx = s.transaksiDetail.groupBy { RtdbClient.str(it, "transaksi_id") }
-                .mapValues { (_, list) -> list.sumOf { RtdbClient.dbl(it, "hpp_satuan", 0.0) * RtdbClient.intVal(it, "qty", 0) } }
+                .mapValues { (_, list) -> list.sumOf { RtdbClient.decDbl(it, "hpp_satuan", 0.0) * RtdbClient.intVal(it, "qty", 0) } }
             val byHourSales = mutableMapOf<Int, Double>()
             val byHourHpp = mutableMapOf<Int, Double>()
             val byHourCount = mutableMapOf<Int, Int>()

@@ -1,5 +1,6 @@
 package com.example.kyfein_frontend.ui.screens.masterdata
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,6 +78,7 @@ import com.example.kyfein_frontend.data.model.Karyawan
 import com.example.kyfein_frontend.data.model.KategoriMenu
 import com.example.kyfein_frontend.data.model.MenuItemModel
 import com.example.kyfein_frontend.data.remote.SupabaseStorageClient
+import com.example.kyfein_frontend.ui.components.CameraXCaptureDialog
 import com.example.kyfein_frontend.ui.theme.KyfeinCard
 import com.example.kyfein_frontend.ui.theme.KyfeinColors
 import com.example.kyfein_frontend.ui.theme.KyfeinFormat
@@ -561,6 +563,10 @@ private fun MenuFormDialog(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) photoUri = uri
     }
+    var showCameraX by remember { mutableStateOf(false) }
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) showCameraX = true
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -587,15 +593,14 @@ private fun MenuFormDialog(
                     }
                 }
 
-                OutlinedButton(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        when {
-                            photoUri != null -> " Foto Baru Terpilih (Upload Supabase) ✓"
-                            !editing?.resolvedFotoUrl.isNullOrBlank() -> " Ganti Foto Menu (Supabase)"
-                            else -> " Pilih Foto Menu (Supabase Storage)"
-                        }
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { camPerm.launch(Manifest.permission.CAMERA) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" CameraX", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { picker.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                        Text(if (photoUri != null) "Terpilih ✓" else "Galeri", fontSize = 12.sp)
+                    }
                 }
 
                 Text("Resep Bahan Baku (BOM)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -656,4 +661,16 @@ private fun MenuFormDialog(
             ) { Text("Simpan") }
         }
     )
+
+    if (showCameraX) {
+        CameraXCaptureDialog(
+            title = "Foto Menu (CameraX)",
+            preferFrontCamera = false,
+            onDismiss = { showCameraX = false },
+            onImageCaptured = { uri ->
+                photoUri = uri
+                showCameraX = false
+            }
+        )
+    }
 }
