@@ -46,11 +46,11 @@ fun WebViewScreen(
     container: AppContainer,
     initialMeja: String = "01"
 ) {
+    val hostedUrl = "${container.sessionManager.getQrServerOrigin().trimEnd('/')}/order?meja=$initialMeja"
     val bundledUrl = "file:///android_asset/web_order.html?meja=$initialMeja"
-    val customOriginUrl = "${container.sessionManager.getQrServerOrigin().trimEnd('/')}/order?meja=$initialMeja"
 
-    var selectedMode by remember { mutableIntStateOf(0) } // 0 = Local Web App (Live RTDB), 1 = Custom Server URL
-    var currentUrl by remember(initialMeja) { mutableStateOf(bundledUrl) }
+    var selectedMode by remember { mutableIntStateOf(0) } // 0 = Firebase Hosting Live, 1 = Local Asset Backup
+    var currentUrl by remember(initialMeja) { mutableStateOf(hostedUrl) }
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -67,19 +67,19 @@ fun WebViewScreen(
                             selected = selectedMode == 0,
                             onClick = {
                                 selectedMode = 0
-                                currentUrl = bundledUrl
-                                webViewRef?.loadUrl(bundledUrl)
+                                currentUrl = hostedUrl
+                                webViewRef?.loadUrl(hostedUrl)
                             },
-                            label = { Text("Web Order (Live RTDB)", fontSize = 11.5.sp) }
+                            label = { Text("Web Hosting (Live)", fontSize = 11.5.sp) }
                         )
                         FilterChip(
                             selected = selectedMode == 1,
                             onClick = {
                                 selectedMode = 1
-                                currentUrl = customOriginUrl
-                                webViewRef?.loadUrl(customOriginUrl)
+                                currentUrl = bundledUrl
+                                webViewRef?.loadUrl(bundledUrl)
                             },
-                            label = { Text("Server QR", fontSize = 11.5.sp) }
+                            label = { Text("Mode Lokal", fontSize = 11.5.sp) }
                         )
                     }
                     Row {

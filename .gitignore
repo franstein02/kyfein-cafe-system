@@ -36,10 +36,10 @@ ehthumbs.db
 *.pfx
 *.p12
 
-# Firebase Secrets
+# Firebase Secrets & Cache
 *firebase-adminsdk.json
 *google-services.json
-firebase.json
+.firebase/
 
 # Logs & Temp
 logs/

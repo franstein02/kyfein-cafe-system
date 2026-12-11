@@ -1,0 +1,34 @@
+{
+  "database": {
+    "rules": "firebase_rtdb_rules.json"
+  },
+  "hosting": {
+    "public": "web_order",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "/order",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/order/**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**/*.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -58,7 +58,14 @@ class SessionManager(context: Context) {
     }
 
     fun clearSession() {
-        securePrefs.edit().clear().apply()
+        securePrefs.edit()
+            .remove(KEY_ID)
+            .remove(KEY_ROLE)
+            .remove(KEY_DIVISI)
+            .remove(KEY_NAMA)
+            .remove(KEY_EMAIL)
+            .remove(KEY_FOTO)
+            .apply()
     }
 
     // ── Thermal Printer Paper Width (58mm / 80mm) ───────────────────────────
@@ -83,9 +90,12 @@ class SessionManager(context: Context) {
         appPrefs.edit().putString(KEY_QR_TABLES, gson.toJson(tables)).apply()
     }
 
-    fun getQrServerOrigin(): String =
-        appPrefs.getString(KEY_QR_ORIGIN, BuildConfig.DEFAULT_QR_ORDER_ORIGIN)
-            ?: BuildConfig.DEFAULT_QR_ORDER_ORIGIN
+    fun getQrServerOrigin(): String {
+        val saved = appPrefs.getString(KEY_QR_ORIGIN, null)?.trim()?.trimEnd('/')
+        return if (saved.isNullOrBlank() || saved == "https://kasir.cafe-kyfein.com") {
+            BuildConfig.DEFAULT_QR_ORDER_ORIGIN
+        } else saved
+    }
 
     fun saveQrServerOrigin(origin: String) {
         appPrefs.edit().putString(KEY_QR_ORIGIN, origin.trim().trimEnd('/')).apply()

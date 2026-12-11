@@ -19,7 +19,11 @@ import java.util.concurrent.TimeUnit
  * from Firebase Realtime Database (P&L, Cashflow, Low Stock, HPP Margin, Team Attendance).
  */
 object GeminiAiService {
-    private const val MODEL = "gemini-2.5-flash"
+    private val MODEL_CANDIDATES = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview"
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -102,29 +106,36 @@ object GeminiAiService {
             )
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$cleanKey"
-        val req = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+        var lastError: String? = null
+        for (model in MODEL_CANDIDATES) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey"
+            val req = Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
 
-        client.newCall(req).execute().use { resp ->
-            val bodyStr = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val errMsg = try {
-                    JSONObject(bodyStr).optJSONObject("error")?.optString("message")
-                } catch (_: Exception) { null }
-                throw RuntimeException("Gemini API error (${resp.code}): ${errMsg ?: bodyStr.take(200)}")
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = try {
+                        JSONObject(bodyStr).optJSONObject("error")?.optString("message")
+                    } catch (_: Exception) { null }
+                    lastError = "Gemini API error (${resp.code} / $model): ${errMsg ?: bodyStr.take(200)}"
+                    if (resp.code in setOf(404, 429, 503)) return@use
+                    throw RuntimeException(lastError)
+                }
+                val json = JSONObject(bodyStr)
+                val candidates = json.optJSONArray("candidates")
+                val text = candidates
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                if (!text.isNullOrBlank()) return@withContext text
+                lastError = "Gemini ($model) tidak mengembalikan jawaban."
             }
-            val json = JSONObject(bodyStr)
-            val candidates = json.optJSONArray("candidates")
-            val text = candidates
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-            text?.takeIf { it.isNotBlank() } ?: "Gemini tidak mengembalikan jawaban."
         }
+        throw RuntimeException(lastError ?: "Gemini tidak mengembalikan jawaban.")
     }
 }

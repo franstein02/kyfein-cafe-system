@@ -54,7 +54,7 @@ android {
         buildConfigField(
             "String",
             "DEFAULT_QR_ORDER_ORIGIN",
-            "\"https://kasir.cafe-kyfein.com\""
+            "\"https://pml07-df81c.web.app\""
         )
         buildConfigField(
             "String",
