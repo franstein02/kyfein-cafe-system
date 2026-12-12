@@ -36,10 +36,18 @@ ehthumbs.db
 *.pfx
 *.p12
 
-# Firebase Secrets & Cache
+# Firebase Secrets, Data Dumps & Cache
 *firebase-adminsdk.json
+*service-account*.json
+*credentials*.json
 *google-services.json
+firebase_rtdb_full_*.json
+*rtdb_backup*.json
 .firebase/
+
+# Personal Presentation Cheat-Sheets & Backups
+PANDUAN_PRESENTASI_*.md
+*.bak
 
 # Logs & Temp
 logs/
